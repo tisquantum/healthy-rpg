@@ -1,4 +1,4 @@
-// totk.exe --probe-vkexec: the Vulkan replay, through gfx_vulkan_backend. Sync part: empty
+// ringfit.exe --probe-vkexec: the Vulkan replay, through gfx_vulkan_backend. Sync part: empty
 // submissions get consecutive fence values; fence_wait and fence_done agree; completion callbacks run in submit order on
 // the completion thread; a guest-memory word a callback writes is visible once fence_wait returns; finish drains every
 // submission; a present of a cleared vk_texture.c image (layout GENERAL) reads back exactly through the swapchain
@@ -128,7 +128,7 @@ static int test_present(const GfxBackend *b, uint8_t *guest, int *w_out, int *h_
 
     uint64_t frames = gfx_stats().frames;
     // the exact colour check needs the bilinear blit: FSR's approximate reciprocals move a flat colour by 1/255
-    plat_setenv("TOTK_UPSCALER", "bilinear");
+    plat_setenv("RFA_UPSCALER", "bilinear");
     vk_present_capture(1);
     const int crop[4] = {0, 0, TEX_W, TEX_H};
     b->present(&t, crop, 0);
@@ -390,7 +390,7 @@ static uint8_t *draw_prefix(uint8_t *q, prog_t *prog, const pool_t *pool, tex_t 
 // ---- pass marks part (vk_crumbs.c): one submission with a pass of 2 draws into the draw part's target, a dispatch and
 // a pass of 3 draws into a second target. Once its fence is done, the buffer marks must name the last pass as both
 // started and finished, the ring records must hold what the three were, and vk_pass_marks_format (the text
-// vk_device_fault_report logs) must name it. Without VK_AMD_buffer_marker or with TOTK_PASS_CRUMBS=0 it is skipped:
+// vk_device_fault_report logs) must name it. Without VK_AMD_buffer_marker or with RFA_PASS_CRUMBS=0 it is skipped:
 // NVIDIA's checkpoints can only be read once the device is lost.
 static char marks_text[2048];
 static int marks_skipped;
@@ -457,10 +457,10 @@ static int test_marks(const GfxBackend *b, pool_t *pool, tex_t *color, prog_t *g
 
 // ---- set batch part: SB_SUBMITS submissions in a row, none waited for, each of SB_PASSES passes of SB_DRAWS draws
 // whose viewport, and so the support buffer of every set, changes from draw to draw: each draw writes a new
-// allocated set (set 1 with independent layouts), which TOTK_BIND_INC takes from batches (vk_exec_draw.c
+// allocated set (set 1 with independent layouts), which RFA_BIND_INC takes from batches (vk_exec_draw.c
 // alloc_set_batched). A split after every 3 draws between passes (vk_exec.c maybe_split), the recorder on (its
 // default), and empty submissions from a second thread as the present thread makes them. A set bound after its pool
-// was reset is a validation error ("Invalid VkDescriptorSet", with TOTK_VK_VALIDATION=1); a pool with two owners is
+// was reset is a validation error ("Invalid VkDescriptorSet", with RFA_VK_VALIDATION=1); a pool with two owners is
 // a line of vk_exec_draw.c's descriptor pool journal. On a GTX 1050 Ti it was a lost device. Skipped where no draw allocates its sets in batches.
 #define SB_SUBMITS 60
 #define SB_PASSES 4
@@ -518,8 +518,8 @@ static int test_batches(const GfxBackend *b, prog_t *prog, const pool_t *pool, t
     plat_thread_join(t);
     CHECK(b->fence_wait(f, 20000000000ull), "fence_wait of the last set batch submission timed out");
     b->finish();
-    int split_us = cfg_int("TOTK_SPLIT_US");
-    sb_parts = (int)(vk_exec_split_set(cfg_int("TOTK_SPLIT_DRAWS") > 0 ? cfg_int("TOTK_SPLIT_DRAWS") : 0, split_us) - parts0);
+    int split_us = cfg_int("RFA_SPLIT_US");
+    sb_parts = (int)(vk_exec_split_set(cfg_int("RFA_SPLIT_DRAWS") > 0 ? cfg_int("RFA_SPLIT_DRAWS") : 0, split_us) - parts0);
     uint64_t batches, journal;
     int stale;
     vk_exec_draw_counts(&batches, &stale, &journal);
@@ -827,7 +827,7 @@ static int test_c0(void) {
 }
 
 // A texture in a physical pool's memory that nothing wrote reads zero, as Switch pool memory starts zeroed
-// (TOTK_FIX_ZERO; the driver may return zeros without it, then this is a guard).
+// (RFA_FIX_ZERO; the driver may return zeros without it, then this is a guard).
 static int test_zero(const GfxBackend *b, uint8_t *guest, int *bytes) {
     pool_t phys = {.magic = NVN_POOL_MAGIC, .flags = 0x189, .mem = (uint8_t *)(uintptr_t)RT_GPU_VA_BASE, .size = 0x100000,
                    .game_mem = guest + 0xA00000};
@@ -1114,26 +1114,26 @@ int probe_vkexec(void) {
            "Downsample 64x64 -> 32x32 within 1 of the 2x2 average, stencil view aspect of D24S8, %d bytes compared)\n",
            nvnx_bytes);
     printf("probe-vkexec: c0 and zero parts passed (c0 tables, dispatch size, point size and base instance at their offsets, "
-           "unbound slots zero; %d bytes of an unwritten physical-pool texture read zero, TOTK_FIX_ZERO=%s)\n",
-           zero_bytes, cfg_value("TOTK_FIX_ZERO"));
+           "unbound slots zero; %d bytes of an unwritten physical-pool texture read zero, RFA_FIX_ZERO=%s)\n",
+           zero_bytes, cfg_value("RFA_FIX_ZERO"));
     if (vk_mirror_on)
         printf("probe-vkexec: mirror part passed (B2B and fill in a VRAM mirror written back by the fence, a CPU write "
                "between submissions mirrored, CPU bytes beside a fill kept, %d bytes compared)\n", mirror_bytes);
     else
         printf("probe-vkexec: mirror part skipped (memory mode import)\n");
     if (marks_skipped)
-        printf("probe-vkexec: pass marks part skipped (no VK_AMD_buffer_marker, or TOTK_PASS_CRUMBS=0)\n");
+        printf("probe-vkexec: pass marks part skipped (no VK_AMD_buffer_marker, or RFA_PASS_CRUMBS=0)\n");
     else
         printf("probe-vkexec: pass marks part passed (pass, dispatch, pass in one submission: the GPU's last started and "
                "finished mark is the last pass, ring records exact); the report reads:\n%s\n", marks_text);
     if (sb_skipped)
-        printf("probe-vkexec: set batch part skipped (no draw allocated its descriptor sets in batches: TOTK_BIND_INC off "
+        printf("probe-vkexec: set batch part skipped (no draw allocated its descriptor sets in batches: RFA_BIND_INC off "
                "or every set pushed)\n");
     else
         printf("probe-vkexec: set batch part passed (%d submissions of %d draws, each writing a new set: %d batches, %d "
                "parts, %d empty submissions from a second thread, no stale pool, %s)\n",
                SB_SUBMITS, SB_PASSES * SB_DRAWS, sb_batches, sb_parts, sb_empty,
-               sb_validated ? "0 validation errors" : "validation layer off: TOTK_VK_VALIDATION=1 checks the binds");
+               sb_validated ? "0 validation errors" : "validation layer off: RFA_VK_VALIDATION=1 checks the binds");
     printf("probe-vkexec: empty pool part passed (a zero-byte pool at the start of another: no Vulkan objects, lookups "
            "there find the other pool before and after its Finalize)\n");
     printf("probe-vkexec: out-of-memory part passed (2 failed staging buffers waited for, 1 failed texture image retried, "

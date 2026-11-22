@@ -1,5 +1,5 @@
-// Quick save and quick load, 1.4.3 only (TOTK_QUICKSAVE, live, default 0): one key saves the game at once and another
-// loads that save, F6 and F7 by default as in Half-Life (TOTK_QUICKSAVE_KEY, TOTK_QUICKLOAD_KEY: a key name of
+// Quick save and quick load, 1.4.3 only (RFA_QUICKSAVE, live, default 0): one key saves the game at once and another
+// loads that save, F6 and F7 by default as in Half-Life (RFA_QUICKSAVE_KEY, RFA_QUICKLOAD_KEY: a key name of
 // input_map.c, or none; live). Keyboard and mouse keys only: a gamepad has no quick save button. No menu shows: quick
 // save asks the game directly, quick load runs the game's load menu under a held picture.
 //
@@ -91,13 +91,13 @@ int quicksave_on(void) {
     static int on;
     unsigned v = cfg_version();
     if (v == seen) return on;
-    int was = on, want = cfg_bool("TOTK_QUICKSAVE");
+    int was = on, want = cfg_bool("RFA_QUICKSAVE");
     static int told;
     seen = v, on = RT_V143 && want;
     // The game's addresses below are 1.4.3's: on 1.1.0 and 1.2.1 the setting is refused once, and no call is made
     if (want && !RT_V143 && !told) told = 1, rt_log("quicksave: game 1.4.3 only; quick save and quick load stay off");
     if (!on) return 0;
-    int s = key_setting("TOTK_QUICKSAVE_KEY", "quicksave_key"), l = key_setting("TOTK_QUICKLOAD_KEY", "quickload_key");
+    int s = key_setting("RFA_QUICKSAVE_KEY", "quicksave_key"), l = key_setting("RFA_QUICKLOAD_KEY", "quickload_key");
     if (l == s && l != KEY_NONE) {
         rt_log("quicksave: quickload_key is the quick save key %s: it saves, no key loads", input_key_name(l));
         l = KEY_NONE;

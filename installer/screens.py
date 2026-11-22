@@ -4,8 +4,8 @@ A game resolution of another shape than 16:9 takes romfs-patches-<w>x<h>, the UI
 (tools/make_romfs_patches.py --aspect), and the prompts' folder of that shape (romfs-patches-<style>-<w>x<h>). The
 layout depends only on the aspect ratio (tools/ultrawide_layout.py apply), so the setup writes one folder per shape,
 named after the shape's size in ASPECT_SIZES (shape_size); runtime/romfs.c overlay_init maps the game resolution the
-same way (cfg.c cfg_shape_size). It writes them only for the shapes of the connected displays and the totk.ini
-output_res, and the prompts' ones only for the style totk.ini selects (prompts_style).
+same way (cfg.c cfg_shape_size). It writes them only for the shapes of the connected displays and the ringfit.ini
+output_res, and the prompts' ones only for the style ringfit.ini selects (prompts_style).
 """
 import ctypes
 import os
@@ -43,7 +43,7 @@ def shape_size(w, h):
 
 
 def default_size(w, h):
-    """The output_res the game picks on a display of w x h while totk.ini sets none (runtime/cfg.c screen_default): of
+    """The output_res the game picks on a display of w x h while ringfit.ini sets none (runtime/cfg.c screen_default): of
     ASPECT_SIZES within 1% of its shape, the smallest at least 1080 high that fits, else the largest that fits."""
     if not w or not h or is_16x9(w, h):
         return None
@@ -129,7 +129,7 @@ def displays():
     return sorted({(max(w, h), min(w, h)) for w, h in found if w and h})
 
 
-# ---- totk.ini (runtime/cfg.c reads the same keys, in any section, with or without the totk_ prefix)
+# ---- ringfit.ini (runtime/cfg.c reads the same keys, in any section, with or without the totk_ prefix)
 
 def ini_value(text, name):
     value = None
@@ -150,7 +150,7 @@ PROMPTS_STYLES = PAD_PROMPTS + ('pc',)
 def prompts_style(text):
     """The prompts' folder suffix the settings select, as runtime/input_map.c input_prompts_pick and
     input_prompts_folder pick it at start: 'pc', 'xbox' or 'playstation' (Nintendo pad layout), 'xbox-label' or
-    'playstation-xbox' (any other), or None for the game's own prompts, the default without a totk.ini."""
+    'playstation-xbox' (any other), or None for the game's own prompts, the default without a ringfit.ini."""
     p, layout = (ini_value(text, 'prompts') or '').lower(), (ini_value(text, 'pad_layout') or '').lower()
     if p == 'pc':
         return 'pc'
@@ -164,10 +164,10 @@ def prompts_style(text):
 
 def wanted(dest, screens=None):
     """(sizes, style): the shape sizes to write layouts for, sorted, and the prompts style. A shape is wanted for each
-    display's own size and for the output_res the game defaults to there, and for the totk.ini output_res."""
+    display's own size and for the output_res the game defaults to there, and for the ringfit.ini output_res."""
     screens = displays() if screens is None else screens
     try:
-        text = (Path(dest) / 'totk.ini').read_text(encoding='utf-8-sig', errors='replace')
+        text = (Path(dest) / 'ringfit.ini').read_text(encoding='utf-8-sig', errors='replace')
     except OSError:
         text = ''
     sizes = set()

@@ -395,7 +395,7 @@ FfxFloat32x4 SampleHistory(FfxFloat32x2 fUV)
 #endif
 
 #if defined(FSR3UPSCALER_BIND_UAV_LUMA_HISTORY)
-// TotK Recomp: rgba16f, the format of the luma history images (ffx_fsr3upscaler.cpp, R16G16B16A16_FLOAT). With rgba8
+// Ring Fit Recomp: rgba16f, the format of the luma history images (ffx_fsr3upscaler.cpp, R16G16B16A16_FLOAT). With rgba8
 // the stores and loads do not match the image (the Vulkan validation layer reports it; undefined values).
 layout (set = 0, binding = FSR3UPSCALER_BIND_UAV_LUMA_HISTORY, rgba16f) uniform image2D  rw_luma_history;
 

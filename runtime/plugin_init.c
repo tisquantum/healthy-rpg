@@ -2,8 +2,8 @@
 // this runtime's own kernel and sdk. The design follows #845 by itaskaev2, with the init run natively instead of under
 // Unicorn, and run again at every start instead of an image taken after one run at build time.
 //
-// The service run: totk.exe --plugin-init DIR runs the plugins' DT_INITs, records what the inits did and exits before
-// any game module's constructor, nnMain, graphics or audio. TOTK_PLUGIN_ONLY names the one plugin module whose init
+// The service run: ringfit.exe --plugin-init DIR runs the plugins' DT_INITs, records what the inits did and exits before
+// any game module's constructor, nnMain, graphics or audio. RFA_PLUGIN_ONLY names the one plugin module whose init
 // runs ("-": none); the others stay loaded, as they are at play. tools/exefs_plugins.py runs each plugin on its own,
 // so a plugin that is refused, crashes or hangs costs only itself; it checks each record and writes the plugin's patch
 // set (its hook sites, recomp/patches.py `plugin` lines).
@@ -45,7 +45,7 @@
 // The record, in DIR: record.json (modules, which plugins' inits ran, the writes into every game module as words, the
 // alias calls, svc and import counts, the tick offset, a refusal), plugin<N>.img (the plugin's image after its init,
 // all segments) and plugin<N>.pre.img (the same after loading and relocation, before the init).
-// TOTK_PLUGIN_TICK_OFFSET adds to every GetSystemTick, so two runs pick different aliases.
+// RFA_PLUGIN_TICK_OFFSET adds to every GetSystemTick, so two runs pick different aliases.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -336,7 +336,7 @@ static void write_record(const char *refused) {
     FILE *f = open_out("record.json", "w");
     // The marker of generated game-derived files (tools/check_content.py): the record never goes into the repository.
     fprintf(f, "{\n\"marker\": \"%s%s\",\n\"game_version\": %d,\n\"tick_offset\": \"%#llx\",\n\"refused\": ",
-            "TOTK_RECOMP_", "GENERATED_FROM_GAME_CODE", rt_game_version, (unsigned long long)rt_svc_tick_offset);
+            "RFA_RECOMP_", "GENERATED_FROM_GAME_CODE", rt_game_version, (unsigned long long)rt_svc_tick_offset);
     if (refused) json_str(f, refused);
     else fputs("null", f);
     fprintf(f, ",\n\"rtld\": {\"base\": \"%#llx\", \"size\": \"%#llx\"},\n\"pool\": {\"base\": \"%#llx\", \"size\": \"%#llx\"},",
@@ -418,7 +418,7 @@ static void environment(void);
 void plugin_init_setup(void) {
     if (!layout_plugins()) rt_fatal("plugin-init: this build's layout has no plugin module (recomp/gen.py --plugins)");
     plat_file_mkdir_p(rt_config()->plugin_init);
-    const char *off = cfg_get("TOTK_PLUGIN_TICK_OFFSET");
+    const char *off = cfg_get("RFA_PLUGIN_TICK_OFFSET");
     rt_svc_tick_offset = off ? strtoull(off, NULL, 0) : 0;
     environment();
 }
@@ -467,14 +467,14 @@ void plugin_init_run(Cpu *c, const RtLoaded *sdk) {
         if (!pre[i]) rt_fatal("plugin-init: out of memory for a copy of %s", m->name);
         memcpy(pre[i], (const void *)(uintptr_t)m->base, m->size);
     }
-    const char *only = cfg_get("TOTK_PLUGIN_ONLY");
+    const char *only = cfg_get("RFA_PLUGIN_ONLY");
     ran = calloc((size_t)ldr_count(), 1);
     if (!ran) rt_fatal("plugin-init: out of memory");
     for (int i = ldr_count() - 1; i >= 0; i--) {
         const RtLoaded *m = ldr_module(i);
         if (!m->plugin) continue;
         if (only && *only && strcmp(only, m->name)) {
-            rt_log("plugin-init: %s stays loaded, its init does not run (TOTK_PLUGIN_ONLY=%s)", m->name, only);
+            rt_log("plugin-init: %s stays loaded, its init does not run (RFA_PLUGIN_ONLY=%s)", m->name, only);
             continue;
         }
         ran[i] = 1;
@@ -527,7 +527,7 @@ static const RtLoaded *loaded(const char *name) {
     return NULL;
 }
 
-// TOTK_PLUGIN_TRACE = 1: the first call of each hook entry (patches.h RT_PLUGIN_ROOTS: callbacks, replace and call
+// RFA_PLUGIN_TRACE = 1: the first call of each hook entry (patches.h RT_PLUGIN_ROOTS: callbacks, replace and call
 // targets) is logged with its count so far; the entries run through count_entry, their dispatch slots rerouted once
 // at start (dispatch.c rt_dispatch_reroute). The calls inside the plugin are direct and not counted.
 static struct { uint64_t addr; GuestFn fn; uint64_t calls; } traced[64];
@@ -694,7 +694,7 @@ int plugins_start(Cpu *c, const RtLoaded *sdk) {
     for (int i = 0; i < naliases; i++) live += aliases[i].live;
     rt_log("plugins: %d of %d plugins on in %llu ms (%d process-memory maps, %d kept)", on, nrun,
            (unsigned long long)(plat_now_ms() - t0), naliases, live);
-    if (on && cfg_bool("TOTK_PLUGIN_TRACE")) trace_entries();
+    if (on && cfg_bool("RFA_PLUGIN_TRACE")) trace_entries();
     return 1;
 #else
     (void)c, (void)sdk;

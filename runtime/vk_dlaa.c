@@ -1,4 +1,4 @@
-// DLAA: NVIDIA DLSS at the scene's own size (TOTK_DLAA, totk.ini dlaa). NGX is loaded at run time from the driver's
+// DLAA: NVIDIA DLSS at the scene's own size (RFA_DLAA, ringfit.ini dlaa). NGX is loaded at run time from the driver's
 // NGX core: on Windows _nvngx.dll, found through HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore; on Linux
 // libnvidia-ngx.so.1, which the NVIDIA driver installs on the library path. NGX loads the DLSS model from the folder of
 // the executable: nvngx_dlss.dll on Windows, libnvidia-ngx-dlss.so.<version> on Linux. No NVIDIA SDK code or header is
@@ -247,7 +247,7 @@ void vk_dlaa_init(void) {
 int vk_dlaa_available(void) { return vk_dlaa_wanted() && N.available; }
 
 // ---------------------------------------------------------------- where DLAA runs in TotK's frame
-// Measured (TOTK_DUMP, frame 2100 at Lookout Landing, 2560x1440 scene): the G-buffer passes draw into five targets with
+// Measured (RFA_DUMP, frame 2100 at Lookout Landing, 2560x1440 scene): the G-buffer passes draw into five targets with
 // the scene depth (d32f at the scene size), one of them the R11G11B10F light target; lighting and the transparents
 // then draw into that light target alone, the last time with the scene depth attached; the first pass narrower than a
 // quarter of the scene starts the bloom chain, which reads it. After the bloom come the tonemap and post passes, then
@@ -257,7 +257,7 @@ int vk_dlaa_available(void) { return vk_dlaa_wanted() && N.available; }
 // when the scene is as wide as the output, runs DLAA on the armed target first. Bloom, tonemap, post and HUD then all
 // work on the anti-aliased picture. With DLAA the scene ends before that, at the first pass into the light target after
 // the lighting: the fog and the particles then go over DLAA's picture (effects_point).
-// Upscaling (a scene smaller than the output: TOTK_DLSS quality/balanced/performance, or the game's own 5/6): measured
+// Upscaling (a scene smaller than the output: RFA_DLSS quality/balanced/performance, or the game's own 5/6): measured
 // at a 960x536 scene, 1920x1080 output, the bloom and its composite write back into the light target at the scene size,
 // then one full-screen draw (the FXAA shader below, which also scales) reads it into an output-sized R11G11B10F target
 // with no depth, and the HUD is drawn over that target at the output size. DLSS runs at the begin of that pass: it
@@ -364,7 +364,7 @@ int vk_upscaler_missing(int engine) {
     return vk_ctx()->props.vendorID == 0x10de ? 0 : UPSCALER_MISSING_GPU;
 }
 
-// TOTK_FG_OBJECTS (default 1, read once): frame generation's motion image gets the per-object pass over the camera's,
+// RFA_FG_OBJECTS (default 1, read once): frame generation's motion image gets the per-object pass over the camera's,
 // as DLSS's does. The camera follows Link, so with the camera's motion alone his pixels carry the world's motion and
 // the interpolation drew him twice (a soft second outline) and left a trail where he had been. 0 keeps the camera's
 // motion alone (stage 2's vectors), for comparisons.
@@ -496,7 +496,7 @@ static NgxResourceVK res_image(VkImageView v, VkImage img, VkFormat f, uint32_t 
     return r;
 }
 
-// ---------------------------------------------------------------- timing (TOTK_DLAA_TIMES=1)
+// ---------------------------------------------------------------- timing (RFA_DLAA_TIMES=1)
 // GPU timestamps around the camera motion dispatch, the per-object motion pass and DLSS's evaluation, and the CPU
 // time of NGX's call and of draining the recorder before it, summed and logged every TIMES_SUMMARY frames:
 //   dlaa times: gpu camera motion a ms, object motion b ms, DLSS c ms (frames timed); cpu: recorder drain d ms, NGX
@@ -655,8 +655,8 @@ static int inv4(const double m[16], double o[16]) {
 }
 
 // The pass, recorded through the recorder like the replay's own commands. 0: no camera this frame (the vectors stay
-// zero and DLSS starts a new history). objects: the per-object pass and the TOTK_MV_CHECK hooks after the camera's
-// (DLSS and FSR 3.1, and frame generation unless TOTK_FG_OBJECTS=0). bias > 0 with this frame's G-buffer classes (D.ids)
+// zero and DLSS starts a new history). objects: the per-object pass and the RFA_MV_CHECK hooks after the camera's
+// (DLSS and FSR 3.1, and frame generation unless RFA_FG_OBJECTS=0). bias > 0 with this frame's G-buffer classes (D.ids)
 // also writes e->mask, the bias mask (dlaa_mv.comp); *masked says whether it did.
 static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float jy, float bias, int *masked, int objects) {
     *masked = 0;
@@ -754,13 +754,13 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
         e->chars_ok = 0;
         return 1;
     }
-    vk_mvcheck_camera(cb, e->mv, w, h, jx, jy);   // TOTK_MV_CHECK (test)
+    vk_mvcheck_camera(cb, e->mv, w, h, jx, jy);   // RFA_MV_CHECK (test)
     // the characters' own motion over the camera's (vk_exec_draw.c, per-object motion)
     uint64_t c0 = T.on > 0 ? kern_now_ns() : 0;
     // The motion draws rasterise this frame's position through the scene camera's snapshot, and their fragment shader
     // takes the jitter back off (vk_mvobj_fs.h). By now cam_unjitter has written that snapshot back without the jitter
     // (it runs from the scene's end, for the effects), so the draws landed a jitter away from the scene's depth and
-    // their vectors carried the jitter: TOTK_MV_CHECK measured the object part equal to this frame's jitter in every
+    // their vectors carried the jitter: RFA_MV_CHECK measured the object part equal to this frame's jitter in every
     // check on a still Link, which moved the upscaler's history of characters by up to a pixel each frame (shaking,
     // softness). The jittered rows go back for these draws and come off again after them.
     int rejit = cb_bytes && unj_rows(cb, cb_bytes, 0.0f, 0.0f, cam.buffer, cam.offset, 1);
@@ -795,7 +795,7 @@ int vk_dlaa_prev_camera(VkDescriptorBufferInfo *out, float jitter[2]) {
 // "DLSS.Input.Bias.Current.Color.Mask"). It is made from the picture itself, at no cost on the CPU: the light target is
 // copied when the transparents start (the pass that arms DLAA, vk_dlaa_pass) and compared with what DLSS gets
 // (runtime/dlaa_mask_spv.h, tools/make_dlaa_mask.py): the share of a pixel's colour that changed, from MASK_THR on,
-// times MASK_GAIN. Off by default (TOTK_DLSS_REACTIVE=1 turns it on, TOTK_DLAA_MASKDEBUG=1 shows the mask instead of
+// times MASK_GAIN. Off by default (RFA_DLSS_REACTIVE=1 turns it on, RFA_DLAA_MASKDEBUG=1 shows the mask instead of
 // the picture): the pass that arms also draws the sky and blended fog layers over the solid scene, and the mask
 // covered the sky, sunlit trees and roofs and a wide fog region besides the particles (seen with MASKDEBUG at 19:45 in
 // the first save), where DLSS would give up its anti-aliasing. It needs the particle draws alone (drawn again into the
@@ -991,7 +991,7 @@ static void note_camera(const VkExec *ex) {
 
 void vk_dlaa_draw(VkExec *ex) {
     if (!track() || ended_at(ex)) return;
-    static int survey = -1;   // TOTK_DLAA_SURVEY=1 (test): what is drawn into the armed light target
+    static int survey = -1;   // RFA_DLAA_SURVEY=1 (test): what is drawn into the armed light target
     if (survey < 0) survey = rt_knob("DLAA_SURVEY", "0");
     static uint64_t dfn[16];   // scene draws writing depth, by depth test (reversed depth: GREATER/GEQUAL)
     if (survey && ex->depth.image && ex->depth.image == D.jdepth && ex->pipe.ds.dt && ex->pipe.ds.dw)
@@ -1035,7 +1035,7 @@ void vk_dlaa_scan_draw(const VkExec *ex) {
 // Quality, 24 in Balanced, 32 in Performance, 72 in Ultra Performance), and 16 at least, the length DLAA has used from the start.
 static void next_jitter(uint32_t w, uint32_t ow) {
     static int nj = -1;
-    if (nj < 0) nj = !rt_knob("DLAA_JITTER", "1");   // TOTK_DLAA_JITTER=0: no jitter (test)
+    if (nj < 0) nj = !rt_knob("DLAA_JITTER", "1");   // RFA_DLAA_JITTER=0: no jitter (test)
     double r = w ? (double)ow / w : 1.0;
     uint32_t phases = (uint32_t)ceil(8.0 * r * r - 1e-6);
     if (phases < 16) phases = 16;
@@ -1066,7 +1066,7 @@ static void next_jitter(uint32_t w, uint32_t ow) {
 // drawn over DLSS's picture stay unjittered as before. A block's centre terms count as an offset only when they are one
 // this code gave that block (CJ.given): the game has off-centre projections of its own, such as the inventory's camera,
 // which draws Link right of the screen's centre with P[0][2] about -0.6, and read as a jitter that sent DLSS an offset
-// of 1152 pixels, smearing the world behind the inventory into horizontal streaks. TOTK_DLAA_CAM_JITTER=0 (test) moves
+// of 1152 pixels, smearing the world behind the inventory into horizontal streaks. RFA_DLAA_CAM_JITTER=0 (test) moves
 // the viewport as on the other game versions.
 #define CAMJ_P_LR 0x70000e3688ull    // the return address of the projection's copy (rows 7-10)
 #define CAMJ_VP_LR 0x70000e36f4ull   // and of the view-projection's (rows 3-6)
@@ -1263,23 +1263,23 @@ static void cam_unjitter(VkExec *ex) {
     if (any) full_barrier(ex->cb), ex->recorded += 3;
 }
 
-// The DLSS model (TOTK_DLSS_PRESET, live): default takes NVIDIA's model per mode (evaluate: K for DLAA, Quality and
+// The DLSS model (RFA_DLSS_PRESET, live): default takes NVIDIA's model per mode (evaluate: K for DLAA, Quality and
 // Balanced, M for Performance, L for Ultra Performance), 0 here. A letter a..m takes that model in every mode: k pins
 // K, j is the other transformer model, which NVIDIA describes as slightly less ghosting at the cost of extra flicker, e
 // the older CNN model, cheaper on slower RTX cards. The value is an NVSDK_NGX_DLSS_Hint_Render_Preset (1 A ... 13 M),
 // read when a feature is created; a change recreates the features (preset_check).
 static int preset_value(void) {
-    const char *v = cfg_get("TOTK_DLSS_PRESET");
+    const char *v = cfg_get("RFA_DLSS_PRESET");
     int c = v && v[0] && !v[1] ? v[0] | 0x20 : 0;
     return c >= 'a' && c <= 'm' ? c - 'a' + 1 : 0;
 }
 
-// How strongly DLSS favours the current frame on characters and where they just were (TOTK_DLSS_CHAR_MASK, percent,
+// How strongly DLSS favours the current frame on characters and where they just were (RFA_DLSS_CHAR_MASK, percent,
 // live; 0 off). Where a character's vectors are the camera's only (dlaa_objmv = 0, or a draw the per-object pass
 // skips), one that moves on its own drags a faint copy of itself through DLSS's history; the bias mask makes DLSS take
 // less of the history there, at the cost of some of its anti-aliasing on those pixels.
 static float char_bias(void) {
-    const char *v = cfg_get("TOTK_DLSS_CHAR_MASK");
+    const char *v = cfg_get("RFA_DLSS_CHAR_MASK");
     long n = v && *v ? strtol(v, NULL, 10) : 65;
     return n <= 0 ? 0.0f : n >= 100 ? 1.0f : (float)n / 100.0f;
 }
@@ -1324,7 +1324,7 @@ static int fsr_evaluate(VkExec *ex, struct Size *e, const VkExecTarget *t, const
     D.last_eval_ns = now;
     // FSR's own sharpening (fsr_sharpness, live): the game's sharpening is part of its FXAA, which FSR's frames go
     // without (vk_dlaa_skip_draw), so without it FSR's picture is softer than the game's own
-    int sharp = cfg_int("TOTK_FSR_SHARPNESS");
+    int sharp = cfg_int("RFA_FSR_SHARPNESS");
     sharp = sharp < 0 ? 0 : sharp > 100 ? 100 : sharp;
     Fsr3Frame fr = {.color = t->image, .color_format = t->format, .depth = z->image, .mv = e->mv, .out = e->out,
                     .w = t->width, .h = t->height, .ow = ow, .oh = oh, .jx = jx, .jy = jy, .near_m = cam.near_m,
@@ -1364,7 +1364,7 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
                                          z->base_layer, 1, 0);
     float jx = D.jit_used ? D.ux : 0.0f, jy = D.jit_used ? D.uy : 0.0f;
     static int no_mv = -1;
-    if (no_mv < 0) no_mv = !rt_knob("DLAA_MV", "1");   // TOTK_DLAA_MV=0: zero motion (test)
+    if (no_mv < 0) no_mv = !rt_knob("DLAA_MV", "1");   // RFA_DLAA_MV=0: zero motion (test)
     int masked = 0;
     if (no_mv || !mv_pass(ex, e, zv, jx, jy, D.fsr ? 0.0f : char_bias(), &masked, 1)) {
         VkClearColorValue zero = {{0, 0, 0, 0}};
@@ -1432,7 +1432,7 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
     p_setf(p, "Jitter.Offset.Y", jy);
     p_setf(p, "Sharpness", 0.0f);
     p_seti(p, "Reset", D.reset);
-    // One bias mask: the reactive one (TOTK_DLSS_REACTIVE, a test) where it ran, else the characters' (mv_pass), else
+    // One bias mask: the reactive one (RFA_DLSS_REACTIVE, a test) where it ran, else the characters' (mv_pass), else
     // none. The parameter object is reused, so it is cleared explicitly.
     NgxResourceVK rk = mk ? res_image(mk->mask_view, mk->mask, VK_FORMAT_R8_UNORM, w, h, VK_IMAGE_ASPECT_COLOR_BIT, 0)
                           : res_image(e->mask_view, e->mask, VK_FORMAT_R8_UNORM, w, h, VK_IMAGE_ASPECT_COLOR_BIT, 0);
@@ -1460,14 +1460,14 @@ engine_done:
     D.reset = 0;
     D.last = e, e->used = D.evals + 1;
     full_barrier(cb);
-    vk_mvcheck_output(cb, e->out, ow, oh);   // TOTK_MV_CHECK (test)
+    vk_mvcheck_output(cb, e->out, ow, oh);   // RFA_MV_CHECK (test)
     // the result into the scene target (DLAA: the bloom, the post passes and the HUD read it and draw over it) or into
     // the scaling pass's target (the HUD draws over it)
     VkImageBlit b = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                      .srcOffsets = {{0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1}},
                      .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, dst->level, dst->base_layer, 1},
                      .dstOffsets = {{0, 0, 0}, {(int32_t)ow, (int32_t)oh, 1}}};
-    // TOTK_DLAA_MVDEBUG=1 (test): the motion vectors in place of the picture, x in red and y in green, render pixels
+    // RFA_DLAA_MVDEBUG=1 (test): the motion vectors in place of the picture, x in red and y in green, render pixels
     // as scene light (the post passes still run over them)
     static int mvdebug = -1;
     if (mvdebug < 0) mvdebug = rt_knob("DLAA_MVDEBUG", "0");
@@ -1691,7 +1691,7 @@ int vk_dlaa_plan(const VkExec *ex, VkExecJob *j) {
 // The scene is followed as for DLSS (vk_dlaa_plan: armed on the light target, ended at the bloom chain's first pass),
 // without the jitter, the reactive mask or NGX. Three points of the frame, in the sequential replay:
 // 1. The scene's end (fg_motion, the VK_JOB_DLSS point): the motion vectors at the scene's size (mv_pass: the camera's
-//    reprojection, as Savage Wind's fg_mv.frag does, then the per-object pass over it unless TOTK_FG_OBJECTS=0) and
+//    reprojection, as Savage Wind's fg_mv.frag does, then the per-object pass over it unless RFA_FG_OBJECTS=0) and
 //    the SDK's prepare, which reads them with the scene depth while that still holds the scene.
 // 2. The picture before the HUD (vk_dlaa_hud, before a draw): measured in a frame dump of 1.4.3 (PR #1089, a 1920x1080
 //    scene and output), after the bloom chain the game draws its bloom composite and FXAA into the light target with
@@ -1831,14 +1831,14 @@ void vk_dlaa_pass(VkExec *ex) {
     if (!ex->chunked && vk_dlaa_plan(ex, &j)) vk_dlaa_exec(ex, &j);
 }
 
-// TOTK_DLSS, read at each present (the menu switches it live): the scene size of the mode (resolution.c) and the
+// RFA_DLSS, read at each present (the menu switches it live): the scene size of the mode (resolution.c) and the
 // texture bias that goes with it while the upscaler runs. DLSS takes NVIDIA's log2(scene / output); FSR 3.1 takes AMD's
 // log2(scene / output) - 1 (FidelityFX FSR 3 upscaler docs, "Mipmap biasing"), so -1 also in place. The bias follows
 // the mode and the upscaler going on or off; the engine is fixed for the run.
 static void dlss_mode(void) {
     static char mode[32];
     static float bias;   // what the material samplers have (vk_texture.c starts at 0)
-    const char *m = cfg_value("TOTK_DLSS");
+    const char *m = cfg_value("RFA_DLSS");
     if (strcmp(m, mode)) {
         snprintf(mode, sizeof mode, "%s", m);
         res_dlss_mode(m);
@@ -1855,7 +1855,7 @@ static void preset_check(void) {
     unsigned v = cfg_version();
     if (v == D.cfg_seen) return;
     D.cfg_seen = v;
-    int p = preset_value(), x = cfg_bool("TOTK_DLSS_FIXED_EXPOSURE");
+    int p = preset_value(), x = cfg_bool("RFA_DLSS_FIXED_EXPOSURE");
     if (p == D.preset && x == D.fixed_exposure) return;
     if (D.evals && p != D.preset) {
         if (p) rt_log("dlaa: DLSS preset %c in every mode; the features are created again", 'A' + p - 1);
@@ -1891,7 +1891,7 @@ void vk_dlaa_frame(void) {
         return;
     }
     if (!track()) return;
-    D.fx_on = dl_active() && cfg_bool("TOTK_DLAA_EFFECTS_AFTER");   // DLSS's point alone
+    D.fx_on = dl_active() && cfg_bool("RFA_DLAA_EFFECTS_AFTER");   // DLSS's point alone
     if (!D.done) D.frames_missed++;
     else D.fx_steady = D.fx_seen ? D.fx_steady + (D.fx_steady < FX_STEADY) : 0;
     D.fx_seen = D.fx_open = D.fx_bad = 0;
@@ -1903,7 +1903,7 @@ void vk_dlaa_frame(void) {
     D.cam_addr = 0;
 }
 
-// ---------------------------------------------------------------- the game's FXAA (TOTK_FXAA, live)
+// ---------------------------------------------------------------- the game's FXAA (RFA_FXAA, live)
 // TotK's FXAA is two full-screen passes after the bloom, just before the HUD: one copies the scene target into a
 // scratch target, the other draws the anti-aliased result back over the scene (found by diffing frame dumps with the
 // game's own switch, ModelSceneExtensionParam EnableFXAA, on and off). With fxaa = 0 the draws of that second pass's
@@ -1963,7 +1963,7 @@ int vk_dlaa_skip_draw(VkExec *ex, const GfxShader *fs) {
     static int fx_found, fx_reported;
     uint64_t f = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
     if (f != frame_read) {   // once a frame: the menu switches it live
-        frame_read = f, fxaa = cfg_bool("TOTK_FXAA");
+        frame_read = f, fxaa = cfg_bool("RFA_FXAA");
         if (!fxaa && !fx_found && !fx_reported && ++fx_off_frames == 3600) {
             fx_reported = 1;
             rt_log("dlaa: fxaa = 0 found no draw of the game's FXAA in %llu frames (its fragment shader is not in "

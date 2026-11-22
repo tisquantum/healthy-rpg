@@ -1,14 +1,14 @@
-"""Compile the generated C for one game version and link it with the runtime into build/<version>/totk.exe.
+"""Compile the generated C for one game version and link it with the runtime into build/<version>/ringfit.exe.
 
 Writes build/<version>/build.ninja and runs MSYS2 UCRT64 Ninja on it. Ninja keeps the build incremental: a chunk is
 recompiled only when it, a header it includes or its flags change.
 
-On Linux the same steps make build/<version>/totk with the clang, lld and ninja on PATH (or the clang and lld in --toolchain DIR/bin): the
-runtime's *_sdl.* and platform/linux.c take the place of its *_win.*, platform/win32.c and totk.rc, the libraries are
+On Linux the same steps make build/<version>/ringfit with the clang, lld and ninja on PATH (or the clang and lld in --toolchain DIR/bin): the
+runtime's *_sdl.* and platform/linux.c take the place of its *_win.*, platform/win32.c and ringfit.rc, the libraries are
 the system's (Vulkan, SDL3, Opus, libvpx, zstd; libstdc++ static), and the executable finds a libSDL3.so.0 beside it
 first (rpath $ORIGIN). docs/building.md lists the packages.
 
-    .venv\\Scripts\\python tools\\build_game.py                     # generated/v121 -> build/v121/totk.exe
+    .venv\\Scripts\\python tools\\build_game.py                     # generated/v121 -> build/v121/ringfit.exe
     .venv\\Scripts\\python tools\\build_game.py --modules subsdk0   # one module (links if it has no calls into others)
     .venv\\Scripts\\python tools\\build_game.py --jobs 8
     .venv\\Scripts\\python tools\\build_game.py --out build/v121-t2   # a separate build directory
@@ -17,10 +17,10 @@ first (rpath $ORIGIN). docs/building.md lists the packages.
 
 Every runtime/*.c is compiled. build/<version>/modules.c carries the layout, the linked function tables, the
 expected SHA-256 of each ExeFS file (tools/data/expected-<display version>.json) and the default game paths
-(--exefs, --romfs, --profile), which totk.exe uses unless its own command line names others. --exefs and --romfs
+(--exefs, --romfs, --profile), which ringfit.exe uses unless its own command line names others. --exefs and --romfs
 default to extracted/<version> in the work folder: the [work] dir of config.local.toml, where tools/extract.py writes
 them, else build/. tools/romfs_index.py writes build/<version>/romfs-index.bin and romfs_config.h from the RomFS
-directory's index.json (runtime/romfs.c reads the index next to totk.exe). Without that index.json the build stops:
+directory's index.json (runtime/romfs.c reads the index next to ringfit.exe). Without that index.json the build stops:
 the exe would stop at start. --no-romfs builds it anyway.
 
 Private builds reuse the main build's objects. When --out differs from build/<version>, build_game.py hardlinks into
@@ -53,10 +53,10 @@ build folder can move and the next build stays incremental (PORTABLE).
 --toolchain DIR builds with an llvm-mingw tree (DIR/bin/clang.exe) instead of MSYS2 UCRT64 clang. Ninja still comes
 from MSYS2. The libraries and headers MSYS2 supplies (Vulkan, SDL3, Opus, libvpx, VMA) then come from --deps DIR
 (default toolchain/deps-mingw: include/, lib/ with the import libraries and libvpx.a, bin/ with the DLLs copied next to
-totk.exe: SDL3.dll, libopus-0.dll and, when SDL3.dll comes from MSYS2, the libiconv-2.dll it imports, without which
+ringfit.exe: SDL3.dll, libopus-0.dll and, when SDL3.dll comes from MSYS2, the libiconv-2.dll it imports, without which
 the exe stops at start with 0xc000007b or a missing-DLL error), and the C++ runtime is libc++ from llvm-mingw. Such a build never reuses another build's generated objects.
 
-Split build. --make-runtime-lib compiles only runtime/ into <out>/libtotkrt.a (what CI prebuilds). --runtime-lib PATH
+Split build. --make-runtime-lib compiles only runtime/ into <out>/libringfitrt.a (what CI prebuilds). --runtime-lib PATH
 then compiles only the generated C and the install-time files (modules.c and INSTALL_SIDE, which bake the player's
 game hashes and version in) and links them with that library. The library holds no game-derived data.
 
@@ -89,7 +89,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # them. MAIN_ROOT is where they land, so resolved paths still print and compare relative to a root.
 MAIN_ROOT = (ROOT / 'build').resolve().parent
 UCRT = Path(r'C:\msys64\ucrt64\bin')
-EXE = 'totk.exe' if WIN else 'totk'
+EXE = 'ringfit.exe' if WIN else 'ringfit'
 
 
 def on_path(name):
@@ -134,7 +134,7 @@ PORTABLE = False
 
 
 def set_pgo(pgo, out):
-    """--pgo gen: instrument the generated code and the runtime; totk.exe adds its counts to
+    """--pgo gen: instrument the generated code and the runtime; ringfit.exe adds its counts to
     out/pgo/default_<id>.profraw every minute and at exit (runtime/platform win32.c), across runs. --pgo FILE: compile
     with that merged profile (tools/pgo.py merge). Functions the profile never saw run are optimised for size."""
     global PGO_INPUT
@@ -142,7 +142,7 @@ def set_pgo(pgo, out):
     if pgo == 'gen':
         # absolute: the instrumented exe resolves the directory against its own working directory
         flags = [f'-fprofile-generate={cmd_arg((out / "pgo").resolve().as_posix())}']
-        RT_FLAGS.append('-DTOTK_PGO_GEN')
+        RT_FLAGS.append('-DRFA_PGO_GEN')
         LINK_FLAGS.append('-fprofile-generate')   # links clang_rt.profile
     else:
         PGO_INPUT = Path(pgo).resolve()
@@ -159,14 +159,14 @@ if WIN:
     # to Windows 7, which hides the per-monitor DPI functions gfx_window_win.c and dpi_probe_win.c call.
     RT_FLAGS.append('-D_WIN32_WINNT=0x0A00')
     # -Xlinker passes the map path as one argument; -Wl, would split it at any comma in the build dir path
-    LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '-Xlinker', '"--Map=$builddir/totk.map"']   # the map feeds tools/prof_report.py
+    LINK_FLAGS = ['-fuse-ld=lld', '-Wl,--stack,16777216', '-Xlinker', '"--Map=$builddir/ringfit.map"']   # the map feeds tools/prof_report.py
     LINK_LIBS = ['-lpsapi', '-lbcrypt', '-lvulkan-1', '-luser32', '-lgdi32', '-ldwmapi', '-limm32', '-lwinmm', '-lole32', '-lshell32', '-luuid', '-lSDL3', '-lopus', '-l:libvpx.a', '-l:libzstd.a', '-l:libstdc++.a', '-l:libwinpthread.a']   # Vulkan back end; libvpx static (movies); libzstd static (resolution.c)
     VMA_INCLUDE = UCRT.parent / 'include' / 'vma'   # vk_mem_alloc.h; MSYS2 package vulkan-memory-allocator
 else:
     # -no-pie: the lifted modules' function tables (hundreds of thousands of pointers) need no load-time relocation.
-    # $ORIGIN: a libSDL3.so.0 next to totk comes before the system's (the release's portable folder).
+    # $ORIGIN: a libSDL3.so.0 next to ringfit comes before the system's (the release's portable folder).
     LINK_FLAGS = ['-fuse-ld=lld', '-no-pie', '-Wl,-z,noexecstack', "'-Wl,-rpath,$$ORIGIN'",
-                  '"-Wl,-Map=$builddir/totk.map"']
+                  '"-Wl,-Map=$builddir/ringfit.map"']
     LINK_LIBS = ['-lvulkan', '-lSDL3', '-lopus', '-lvpx', '-lzstd', '-l:libstdc++.a', '-lm', '-lpthread', '-ldl']
     VMA_INCLUDE = Path('/usr/include')   # vk_mem_alloc.h; Arch (AUR) vulkan-memory-allocator, Debian libvulkan-memory-allocator-dev
 # Without a system vk_mem_alloc.h, the header the Windows release pins (tools/make_release.py, VMA 3.4.0) is fetched once
@@ -207,13 +207,13 @@ DEFAULT_DEPS = ROOT / 'toolchain' / 'deps-mingw'
 # (library_sources).
 INSTALL_SIDE = {'romfs.c', 'patches.c', 'ov_zstd.c', 'mouse_direct.c', 'ov_ability.c', 'plugin_init.c', 'freecam.c'}
 PER_VERSION_HEADERS = ('"patches.h"', '"romfs_config.h"')
-LIB_NAME = 'libtotkrt.a'
+LIB_NAME = 'libringfitrt.a'
 AR = UCRT / 'llvm-ar.exe' if WIN else on_path('llvm-ar')
-WINDRES = UCRT / 'windres.exe'   # runtime/totk.rc: the manifest of totk.exe
+WINDRES = UCRT / 'windres.exe'   # runtime/ringfit.rc: the manifest of ringfit.exe
 TOOLCHAIN_BIN = None   # llvm-mingw bin directory, set by main() for --toolchain
 DEPS = None            # the deps directory of an llvm-mingw build
 # tools/data/expected-<display version>.json for each build version name.
-DISPLAY_VERSIONS = {'v0': '1.0.0', 'v110': '1.1.0', 'v112': '1.1.2', 'v121': '1.2.1', 'v143': '1.4.3'}
+DISPLAY_VERSIONS = {'rfa120': '1.2.0'}   # build version name -> the game's display version
 
 GiB = 1 << 30
 # Peak commit of one compile, 1.2.1 at -O1 (2026-10-20): 120-180 MiB per ~3 MiB chunk, 568 MiB for main_table.c
@@ -308,7 +308,7 @@ def write_if_changed(path, text):
 
 
 def copy_romfs_patches(version, out):
-    """totk.exe loads romfs-patches beside romfs-index.bin (runtime/romfs.c overlay_init). tools/make_romfs_patches.py
+    """ringfit.exe loads romfs-patches beside romfs-index.bin (runtime/romfs.c overlay_init). tools/make_romfs_patches.py
     writes them into build/<version> only, so a build in another directory ran without the 60 fps overlay (the quick
     menus' captured background turned black). Copies every romfs-patches* folder of build/<version> that has a
     manifest, the same way when it differs: romfs-patches, romfs-patches-xbox, romfs-patches-xbox-label and
@@ -348,12 +348,12 @@ RUNTIME = ROOT / 'runtime'   # --runtime: a copy of runtime/ lets a task build w
 
 
 def other_os(name):
-    """A runtime file for another OS: Win32 ones (*_win.*, platform/win32.c, totk.rc) off Windows, the SDL window's
+    """A runtime file for another OS: Win32 ones (*_win.*, platform/win32.c, ringfit.rc) off Windows, the SDL window's
     (*_sdl.*) and platform/linux.c on Windows."""
     stem = name.rsplit('.', 1)[0]
     if WIN:
         return stem.endswith('_sdl') or name == 'linux.c'
-    return stem.endswith('_win') or name in ('win32.c', 'totk.rc')
+    return stem.endswith('_win') or name in ('win32.c', 'ringfit.rc')
 
 
 def runtime_sources(skip=()):
@@ -366,7 +366,7 @@ def runtime_sources(skip=()):
 
 
 def library_sources(sources):
-    """The runtime sources of libtotkrt.a: all but INSTALL_SIDE. The library is built once per release from one game
+    """The runtime sources of libringfitrt.a: all but INSTALL_SIDE. The library is built once per release from one game
     version's generated headers, so a source that includes a per-version header there bakes that version's addresses
     into every install: a host function on the 1.2.1 patch page lies inside 1.4.3's sdk and the game stops at start."""
     lib = [p for p in sources if p.name not in INSTALL_SIDE]
@@ -381,9 +381,9 @@ def library_sources(sources):
 def install_stamp(out, runtime_lib):
     """Write obj/runtime/inputs.sha256, one hash over the runtime library, the INSTALL_SIDE sources and every runtime
     header, and return its path. The release zip dates every file 1980-01-01 (make_release.py write_zip), so a new
-    release extracted over an old Setup folder has sources and a library older than the objects and the totk.exe the
+    release extracted over an old Setup folder has sources and a library older than the objects and the ringfit.exe the
     last install left there. Ninja compares mtimes only: it kept the old install-side objects and linked them with the
-    new library (undefined symbols), or skipped the link and kept the old totk.exe. The install-side objects and the
+    new library (undefined symbols), or skipped the link and kept the old ringfit.exe. The install-side objects and the
     link depend on this file, which is rewritten only when the hash changes, so new contents rebuild them whatever the
     file dates are."""
     files = sorted((p for p in RUNTIME.rglob('*') if p.is_file() and
@@ -551,9 +551,9 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=(), runtime_lib=Non
         sources += [out / 'modules.c']
     for src in sources:
         o = runtime_object(out, src)
-        if src.suffix == '.rc':   # windres writes no depfile: the files totk.rc embeds are listed by hand
-            lines.append(f'build {ninja_path(o)}: rc {ninja_path(src)} | {ninja_path(RUNTIME / "totk.manifest")} '
-                         f'{ninja_path(RUNTIME / "totk.ico")}')
+        if src.suffix == '.rc':   # windres writes no depfile: the files ringfit.rc embeds are listed by hand
+            lines.append(f'build {ninja_path(o)}: rc {ninja_path(src)} | {ninja_path(RUNTIME / "ringfit.manifest")} '
+                         f'{ninja_path(RUNTIME / "ringfit.ico")}')
         else:
             stamp_dep = (' | ' if not pgo else ' ') + ninja_path(stamp) if stamp else ''
             rule = 'cc_ffx' if src.is_relative_to(ffx / 'sdk') else 'cc_rt'
@@ -570,7 +570,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=(), runtime_lib=Non
     rule = 'link'
     if runtime_lib:
         # Whole archive: the runtime's weak defaults (nvn_procs.c, nvn_api_core.c, vk_sync.c) would otherwise satisfy
-        # references before the linker pulls the members with the strong definitions, which would stay out of totk.exe.
+        # references before the linker pulls the members with the strong definitions, which would stay out of ringfit.exe.
         rule = 'link_lib'
         lines += ['', 'rule link_lib',
                   f'  command = $cc $ldflags @$out.rsp -Wl,--whole-archive {cmd_path(runtime_lib)} -Wl,--no-whole-archive $libs -o $out',
@@ -1048,7 +1048,7 @@ def mib(n):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--version', default='v121', help='game version (default v121)')
+    ap.add_argument('--version', default='rfa120', help='game version (default rfa120)')
     ap.add_argument('--cpu', choices=('v2', 'v3'), default='v3',
                     help='target CPU level: v3 (AVX2/FMA, default) or v2 (SSE4.2, for older CPUs; slower)')
     ap.add_argument('--gen', type=Path, help='generated C directory (default generated/<version>)')
@@ -1065,13 +1065,13 @@ def main():
                     help='comma-separated runtime/*.c names to leave out (the link needs another definition of what they '
                          'define)')
     ap.add_argument('--exefs', type=Path,
-                    help="totk.exe's default ExeFS directory (default <work dir>/extracted/<version>/exefs, the work "
+                    help="ringfit.exe's default ExeFS directory (default <work dir>/extracted/<version>/exefs, the work "
                          "dir being the [work] dir of config.local.toml, else build)")
-    ap.add_argument('--romfs', type=Path, help="totk.exe's default RomFS directory with romfs.bin and index.json "
+    ap.add_argument('--romfs', type=Path, help="ringfit.exe's default RomFS directory with romfs.bin and index.json "
                                                '(default <work dir>/extracted/<version>/romfs)')
     ap.add_argument('--no-romfs', action='store_true',
                     help='build even when the RomFS directory has no index.json (the exe then stops at start)')
-    ap.add_argument('--profile', type=Path, help="totk.exe's default profile directory (default build/profile for v121, "
+    ap.add_argument('--profile', type=Path, help="ringfit.exe's default profile directory (default build/profile for v121, "
                                                  "build/profile-<version> otherwise, so trying another version leaves "
                                                  "the main profile alone; saves load on 1.2.1 and 1.4.3 alike)")
     ap.add_argument('--toolchain', type=Path, help='llvm-mingw directory (with bin/clang.exe) to build with instead of '
@@ -1084,11 +1084,11 @@ def main():
     ap.add_argument('--deps', type=Path, help=f'with --toolchain: include/, lib/ and bin/ of Vulkan, SDL3, Opus, libvpx '
                                               f'and VMA (default {DEFAULT_DEPS.relative_to(ROOT).as_posix()})')
     ap.add_argument('--make-runtime-lib', action='store_true',
-                    help=f'build only <out>/{LIB_NAME} from runtime/ (no generated C, no totk.exe)')
+                    help=f'build only <out>/{LIB_NAME} from runtime/ (no generated C, no ringfit.exe)')
     ap.add_argument('--runtime-lib', type=Path, help=f'link against this {LIB_NAME} instead of compiling runtime/ '
                                                     f'({", ".join(sorted(INSTALL_SIDE))} and modules.c still compile)')
     ap.add_argument('--pgo', metavar='gen|FILE',
-                    help='profile-guided optimisation, generated code at -O2: gen builds an instrumented totk.exe '
+                    help='profile-guided optimisation, generated code at -O2: gen builds an instrumented ringfit.exe '
                          '(needs --toolchain on Windows: MSYS2 clang ships no profile runtime); FILE builds with that '
                          '.profdata (tools/pgo.py merge)')
     ap.add_argument('--gen-o2', action='store_true',
@@ -1116,7 +1116,7 @@ def main():
     extracted = None if args.exefs and args.romfs else work_dir() / 'extracted' / args.version
     paths = {'exefs': (args.exefs or extracted / 'exefs').resolve(),
              'romfs': (args.romfs or extracted / 'romfs').resolve(),
-             'profile': (args.profile or ROOT / 'build' / ('profile' if args.version == 'v121'
+             'profile': (args.profile or ROOT / 'build' / ('profile' if args.version == 'rfa120'
                                                            else f'profile-{args.version}')).resolve()}
     has_romfs = (paths['romfs'] / 'index.json').is_file()
     if not (has_romfs or args.no_romfs or args.make_runtime_lib or args.compile_only):
@@ -1266,14 +1266,14 @@ def main():
     code, dt, peak_one, _ = run_measured(base + [flag_path(exe)], env)
     print(f'link: {dt:.1f} s, peak {mib(peak_one)}')
     if code:
-        print(f'build_game: link failed, {flag_path(exe)} is the old one (a running totk.exe from this dir, or an '
+        print(f'build_game: link failed, {flag_path(exe)} is the old one (a running ringfit.exe from this dir, or an '
               f'antivirus that holds the file, locks it)',
               file=sys.stderr)
         sys.exit(code)
     if args.make_runtime_lib:
         print(f'{below_root(exe)}: {mib(exe.stat().st_size)}')
         return
-    for dll in dlls:   # dynamic SDL3 (zlib) and its libiconv (LGPL, unmodified DLL), found next to totk.exe
+    for dll in dlls:   # dynamic SDL3 (zlib) and its libiconv (LGPL, unmodified DLL), found next to ringfit.exe
         shutil.copy2(dll, exe.parent / dll.name)
     sections, image = pe_sections(exe) if WIN else elf_sections(exe)
     print(f'{below_root(exe)}: file {mib(exe.stat().st_size)}, '

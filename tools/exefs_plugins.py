@@ -1,10 +1,10 @@
 """Run a mod plugin's init in the plugin service run and check what it did: the build step before the generator emits
-a plugin's hook sites. After the design in #845 by itaskaev2; the init runs on this port's runtime (totk.exe
+a plugin's hook sites. After the design in #845 by itaskaev2; the init runs on this port's runtime (ringfit.exe
 --plugin-init, runtime/plugin_init.c) instead of under Unicorn, and it runs again at every start of the game in the
 same environment (plugin_init.c plugins_start), so the plugin keeps real state (its heap blocks, its GOT, its alias
 addresses). The record says what the build expects that start-up to write.
 
-  python tools/exefs_plugins.py --exe build/<ver>-x/totk.exe --out <dir>     # per plugin: two runs, diff, check
+  python tools/exefs_plugins.py --exe build/<ver>-x/ringfit.exe --out <dir>     # per plugin: two runs, diff, check
   python tools/exefs_plugins.py --check <dir>/<plugin>/run1                  # the check of one record
   python tools/exefs_plugins.py --exe <exe> --out <dir> --mods <mods folder> --patches <patch file>
                                 --patches-out <patch file> --status <file>   # and the patch lines for the generator
@@ -21,12 +21,12 @@ file hash: FNV-1a 32 of "<mod folder name>/<path of the NSO in the mod>"; conten
 own sets with a site the plugin hooks too ("-" none), which the runtime switches off while the mod is on.
 
 The exe must be built with the plugins in its layout (recomp/gen.py --plugins). Each plugin runs in service runs of
-its own (TOTK_PLUGIN_ONLY): the other plugins stay loaded, their inits do not run. A plugin that is refused, crashes,
+its own (RFA_PLUGIN_ONLY): the other plugins stay loaded, their inits do not run. A plugin that is refused, crashes,
 hangs or fails the check is refused alone, with its reason; the others are built in. At every start the game runs each
 init against the game's own bytes as well (runtime/plugin_init.c plugins_start takes a plugin's writes back before the
 next init), so a plugin's own record is what its start must match. --out gets list/ (a run without inits, which names
 the plugin modules), and <plugin>/run1 and <plugin>/run2 for each plugin; run2 adds a large offset to every
-GetSystemTick (TOTK_PLUGIN_TICK_OFFSET), so the init picks other alias addresses. The words that differ between the two
+GetSystemTick (RFA_PLUGIN_TICK_OFFSET), so the init picks other alias addresses. The words that differ between the two
 records are listed with what they look like, not refused: an init keeps its alias addresses and the regions GetInfo
 gave it in its .data, and a plugin's callbacks must not use them. A difference in code (a write into a game module,
 the plugin's .text or .rodata) refuses the plugin: its start could not be compared with the record.
@@ -96,7 +96,7 @@ def u(v):
 
 
 def ran_view(rec):
-    """The record as seen from the plugins whose inits ran: a plugin that only stayed loaded (TOTK_PLUGIN_ONLY) counts
+    """The record as seen from the plugins whose inits ran: a plugin that only stayed loaded (RFA_PLUGIN_ONLY) counts
     as a module that is no plugin, so its exports and code are not checked as this record's. A record without "ran"
     (every init ran) comes back as it is."""
     if all(m.get('ran', True) for m in rec['modules'] if m['plugin']):
@@ -475,7 +475,7 @@ def emit(results, args):
         sites = [int(h['site'].split('+')[1], 16) for h in own]
         over = sorted({b for a in sites for b in builtin.get(a, [])})
         label = f'{mod}/{rel}'.encode('ascii', 'replace').decode()
-        sets.append([f'set {name} TOTK_MODPATCH_{key} 0 ordered   # {label}'] + plugin_lines(rec, own, name, record_dir,
+        sets.append([f'set {name} RFA_MODPATCH_{key} 0 ordered   # {label}'] + plugin_lines(rec, own, name, record_dir,
                                                                                           module))
         status.append(f'{key}\t{content}\tplugin\t{",".join(over) or "-"}\t{module}, {len(own)} hooks')
         print(f'plugins: plugin {mod}/{rel} as {module}, {len(own)} hooks' + (f', over {", ".join(over)}'
@@ -549,8 +549,8 @@ def run(exe, out, tick_offset, timeout, only):
     for f in out.iterdir():   # an earlier run's record must not pass for this one's
         if f.is_file() and (f.name in ('record.json', 'run.log') or f.suffix == '.img'):
             f.unlink()
-    env = dict(os.environ, TOTK_PLUGIN_TICK_OFFSET=f'{tick_offset:#x}', TOTK_PLUGIN_ONLY=only,
-               TOTK_BACKGROUND_WINDOW='1', TOTK_ASSUME_FOCUS='1')
+    env = dict(os.environ, RFA_PLUGIN_TICK_OFFSET=f'{tick_offset:#x}', RFA_PLUGIN_ONLY=only,
+               RFA_BACKGROUND_WINDOW='1', RFA_ASSUME_FOCUS='1')
     try:
         r = subprocess.run([str(exe), '--plugin-init', str(out)], env=env, capture_output=True, text=True,
                            errors='replace', timeout=timeout)
@@ -624,7 +624,7 @@ def plugin_runs(exe, out, module, timeout):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('--exe', type=Path, help='totk.exe built with the plugins in its layout')
+    ap.add_argument('--exe', type=Path, help='ringfit.exe built with the plugins in its layout')
     ap.add_argument('--out', type=Path, help='directory for list/ and <plugin>/run1, run2')
     ap.add_argument('--check', type=Path, help='check the record in this directory only')
     ap.add_argument('--timeout', type=int, default=120, help='seconds a service run may take')

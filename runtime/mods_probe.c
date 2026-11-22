@@ -1,4 +1,4 @@
-// --probe-mods: the mods folder scan, its order and switches (mods.c). Builds a mods folder of its own next to totk.exe,
+// --probe-mods: the mods folder scan, its order and switches (mods.c). Builds a mods folder of its own next to ringfit.exe,
 // scans it and removes it. Also the resource size table's entries of the members of the mods' packs (restbl_probe.c).
 // Needs no game files.
 #include <stdio.h>
@@ -89,9 +89,9 @@ static void probe_data(const char *root) {
              "%08X\t%08X\t28\tAA\n",                       // Y, above X in the order: its byte stays
              kn, c, kn, c, c, kp, c, kq, c, kx, c, ky, c);
     mods_probe_cache(status, data);
-    cfg_set("TOTK_MODS_DIR", root);
-    cfg_set("TOTK_MODS_ORDER", "Y");   // Y on top, the rest by name: Y N P Q X
-    cfg_set("TOTK_MODS_DISABLED", "");
+    cfg_set("RFA_MODS_DIR", root);
+    cfg_set("RFA_MODS_ORDER", "Y");   // Y on top, the rest by name: Y N P Q X
+    cfg_set("RFA_MODS_DISABLED", "");
     mods_rescan();
     mods_scan();
     ModInfo *n = by_name("N"), *p = by_name("P"), *q = by_name("Q");
@@ -162,10 +162,10 @@ static void probe_code(const char *root) {
     static const int16_t s0[] = {1, 2}, s1[] = {2, 3}, s2[] = {4, 1};
     static const RtPatchPick picks[] = {{"main", 0x100, s0, 2}, {"main", 0x200, s1, 2}, {"main", 0x300, s2, 2}};
     mods_probe_cache(status, "");
-    cfg_set("TOTK_MODS_DIR", root);
-    cfg_set("TOTK_MODS_DISABLED", "C");
+    cfg_set("RFA_MODS_DIR", root);
+    cfg_set("RFA_MODS_DISABLED", "C");
     for (int round = 0; round < 2; round++) {
-        cfg_set("TOTK_MODS_ORDER", round ? "A|B" : "B|A");
+        cfg_set("RFA_MODS_ORDER", round ? "A|B" : "B|A");
         mods_rescan();
         mods_scan();
         rt_patch_probe_table(table, 5, picks, 3);
@@ -192,7 +192,7 @@ static void probe_code(const char *root) {
     const ModConflict *last = mods_conflict_at(mods_conflict_count() - 1);
     CHECK(last && last->winner == 7 && last->count == 5, "mods_conflict adds to the pair's entry");
     rt_patch_probe_table(NULL, 0, NULL, 0);
-    cfg_set("TOTK_MODS_DISABLED", "");
+    cfg_set("RFA_MODS_DISABLED", "");
     mods_probe_cache(NULL, NULL);
     remove_tree(root);
 }
@@ -243,11 +243,11 @@ static void probe_plugins(const char *root) {
     static const RtPatchPick picks[] = {{"main", 0x100, s0, 2}};
     mods_probe_cache(status, "");
     mods_probe_plugins(plugins, "");
-    cfg_set("TOTK_MODS_DIR", root);
-    cfg_set("TOTK_MODS_DISABLED", "");
-    cfg_set("TOTK_MODS_NO_CODE", "");
+    cfg_set("RFA_MODS_DIR", root);
+    cfg_set("RFA_MODS_DISABLED", "");
+    cfg_set("RFA_MODS_NO_CODE", "");
     for (int round = 0; round < 2; round++) {
-        cfg_set("TOTK_MODS_ORDER", round ? "Q|P" : "P|Q");
+        cfg_set("RFA_MODS_ORDER", round ? "Q|P" : "P|Q");
         mods_rescan();
         mods_scan();
         rt_patch_probe_table(table, 4, picks, 1);
@@ -273,7 +273,7 @@ static void probe_plugins(const char *root) {
               "a built plugin beside a refused one: the mod off, the refused one's reason on its row");
     }
     // P above Q, then P's start differs from the build
-    cfg_set("TOTK_MODS_ORDER", "P|Q");
+    cfg_set("RFA_MODS_ORDER", "P|Q");
     mods_rescan();
     mods_scan();
     rt_patch_probe_table(table, 4, picks, 1);
@@ -283,7 +283,7 @@ static void probe_plugins(const char *root) {
     CHECK(!rt_patch_enabled(1) && rt_patch_pick_winner(0) == 1, "a plugin off at start: the other mod's patch runs");
     CHECK(pm && strstr(pm->plugin_off, "were not written"), "its row says why");
     CHECK(mods_conflict_count() == 0, "its conflict goes with it");
-    cfg_set("TOTK_MODS_NO_CODE", "S|T");
+    cfg_set("RFA_MODS_NO_CODE", "S|T");
     mods_rescan();
     mods_scan();
     rt_patch_probe_table(table, 4, picks, 1);
@@ -295,8 +295,8 @@ static void probe_plugins(const char *root) {
     CHECK(tm && tm->problem == MOD_OK && tm->plugin_note[0] && rt_patch_enabled(3),
           "a built plugin beside a refused one, used without its code: the built one's set runs");
     rt_patch_probe_table(NULL, 0, NULL, 0);
-    cfg_set("TOTK_MODS_NO_CODE", "");
-    cfg_set("TOTK_MODS_ORDER", "");
+    cfg_set("RFA_MODS_NO_CODE", "");
+    cfg_set("RFA_MODS_ORDER", "");
     mods_probe_cache(NULL, NULL);
     mods_probe_plugins(refused_plugins(), "");
     remove_tree(root);
@@ -321,10 +321,10 @@ static void probe_without_code(const char *root) {
              "%08X\t%08X\tunsupported\t-\tit writes outside main\n", fnv(u, strlen(u)), fnv("probe", 5),
              fnv(v, strlen(v)), fnv("probe", 5));
     mods_probe_cache(status, "");
-    cfg_set("TOTK_MODS_NO_CODE", "H|U|V");
-    cfg_set("TOTK_MODS_DIR", root);
-    cfg_set("TOTK_MODS_ORDER", "");
-    cfg_set("TOTK_MODS_DISABLED", "");
+    cfg_set("RFA_MODS_NO_CODE", "H|U|V");
+    cfg_set("RFA_MODS_DIR", root);
+    cfg_set("RFA_MODS_ORDER", "");
+    cfg_set("RFA_MODS_DISABLED", "");
     mods_rescan();
     mods_scan();
     {
@@ -340,11 +340,11 @@ static void probe_without_code(const char *root) {
             int ii = 0;
             while (mods_at(ii) != im) ii++;
             mods_set_no_code(ii, 1);
-            CHECK(EQ(cfg_get("TOTK_MODS_NO_CODE"), "H|I|U|V") && mods_changed(), "the switch writes mods_no_code");
+            CHECK(EQ(cfg_get("RFA_MODS_NO_CODE"), "H|I|U|V") && mods_changed(), "the switch writes mods_no_code");
         }
     }
-    cfg_set("TOTK_MODS_NO_CODE", "");
-    cfg_set("TOTK_MODS_WITHOUT_CODE", "0");
+    cfg_set("RFA_MODS_NO_CODE", "");
+    cfg_set("RFA_MODS_WITHOUT_CODE", "0");
     mods_rescan();
     mods_scan();
     CHECK(by_name("U") && by_name("U")->problem == MOD_EXEFS_UNSUPPORTED, "without the switch an unsupported file "
@@ -353,10 +353,10 @@ static void probe_without_code(const char *root) {
     plat_file_mkdir_p(root);
     for (size_t i = 0; i < 5; i++) put(root, files[i]);
     mods_probe_cache("", "");
-    cfg_set("TOTK_MODS_DIR", root);
-    cfg_set("TOTK_MODS_ORDER", "");
-    cfg_set("TOTK_MODS_DISABLED", "");
-    cfg_set("TOTK_MODS_WITHOUT_CODE", "1");
+    cfg_set("RFA_MODS_DIR", root);
+    cfg_set("RFA_MODS_ORDER", "");
+    cfg_set("RFA_MODS_DISABLED", "");
+    cfg_set("RFA_MODS_WITHOUT_CODE", "1");
     mods_rescan();
     mods_scan();
     ModInfo *e = by_name("E"), *h = by_name("H"), *im = by_name("I");
@@ -366,13 +366,13 @@ static void probe_without_code(const char *root) {
         CHECK(h->problem == MOD_OK && EQ(h->code, "subsdk9"), "mods_without_code: RomFS + subsdk9 is used without it");
         CHECK(im->problem == MOD_OK && EQ(im->code, "main"), "mods_without_code: RomFS + replaced main is used");
     }
-    cfg_set("TOTK_MODS_WITHOUT_CODE", "0");
+    cfg_set("RFA_MODS_WITHOUT_CODE", "0");
     mods_rescan();
     mods_scan();
     h = by_name("H");
     CHECK(h && h->problem == MOD_PLUGIN && !h->without_code, "without mods_without_code a mod with a code module stays "
                                                               "off");
-    cfg_set("TOTK_MODS_WITHOUT_CODE", "");
+    cfg_set("RFA_MODS_WITHOUT_CODE", "");
     mods_probe_cache(NULL, NULL);
     remove_tree(root);
 }
@@ -413,9 +413,9 @@ int probe_mods(void) {
     snprintf(ips, sizeof ips, "M/atmosphere/exefs_patches/x/%s.ips", *mods_main_build_id() ? mods_main_build_id() : "0");
     put(root, ips);
 
-    cfg_set("TOTK_MODS_DIR", root);
-    cfg_set("TOTK_MODS_ORDER", "B|A|Gone");
-    cfg_set("TOTK_MODS_DISABLED", "C");
+    cfg_set("RFA_MODS_DIR", root);
+    cfg_set("RFA_MODS_ORDER", "B|A|Gone");
+    cfg_set("RFA_MODS_DISABLED", "C");
     mods_scan();
 
     static const char *const order[] = {"B", "A", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
@@ -452,17 +452,17 @@ int probe_mods(void) {
 
         mods_move(1, -1);
         CHECK(EQ(mods_at(0)->name, "A") && EQ(mods_at(1)->name, "B"), "move up");
-        CHECK(EQ(cfg_get("TOTK_MODS_ORDER"), "A|B|C|D|E|F|G|H|I|J|K|L|M|Ultra \xD0\x96"),
+        CHECK(EQ(cfg_get("RFA_MODS_ORDER"), "A|B|C|D|E|F|G|H|I|J|K|L|M|Ultra \xD0\x96"),
               "order written without the gone name");
         mods_move(0, -1);
         CHECK(EQ(mods_at(0)->name, "A"), "move up at the top does nothing");
         mods_move(N - 1, 1);
         CHECK(EQ(mods_at(N - 1)->name, "Ultra \xD0\x96"), "move down at the bottom does nothing");
         mods_set_enabled(2, 1);
-        const char *dis = cfg_get("TOTK_MODS_DISABLED");
+        const char *dis = cfg_get("RFA_MODS_DISABLED");
         CHECK(mods_at(2)->enabled && (!dis || !*dis), "switching C on empties mods_disabled");
         mods_set_enabled(0, 0);
-        CHECK(EQ(cfg_get("TOTK_MODS_DISABLED"), "A"), "switching A off writes it");
+        CHECK(EQ(cfg_get("RFA_MODS_DISABLED"), "A"), "switching A off writes it");
         CHECK(mods_changed(), "changes seen");
     }
     probe_data(root);

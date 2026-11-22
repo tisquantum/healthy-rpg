@@ -25,7 +25,7 @@
 #include "platform/platform.h"
 #include "romfs_path.h"
 
-#define TOTK_APPLICATION_ID 0x0100f2c0115b6000ull
+#define RFA_APPLICATION_ID 0x0100f2c0115b6000ull
 #define FILE_BASE 0x200000000ull
 #define DIR_BASE 0x300000000ull
 #define NFILES 1024
@@ -784,13 +784,54 @@ static uint32_t mount_save(const char *name, const uint64_t *uid) {
 
 static uint8_t save_exists(uint64_t application, const uint64_t *uid) {
     ready();
-    return application == TOTK_APPLICATION_ID && my_uid(uid);
+    return application == RFA_APPLICATION_ID && my_uid(uid);
 }
 
 // Other titles' save data (data-link bonuses) is not present on this host.
 static uint32_t mount_save_ro(const char *name, uint64_t application, const uint64_t *uid) {
     if (!save_exists(application, uid)) return FS_R_TARGET_NOT_FOUND;
     return mount_add(name, M_SAVE_RO, save_root);
+}
+
+// SDK 9.3 calls of Ring Fit Adventure. Device save data belongs to the console, not a user: a plain folder
+// <profile>/device-save written in place, whose Commit flushes the open files (commit, as for a cache mount).
+static uint32_t mount_device_save(const char *name) {
+    ready();
+    char p[PATH_CAP];
+    snprintf(p, sizeof p, "%s/device-save", profile);
+    if (plat_fs_kind(p) != PLAT_FS_DIR && plat_fs_mkdir(p)) rt_fatal("fs: cannot create %s", p);
+    return mount_add(name, M_CACHE, p);
+}
+
+// Result EnsureSaveData(const Uid &): the local user's save always exists (mount_save makes its working copy)
+static uint32_t ensure_save(const uint64_t *uid) {
+    ready();
+    return my_uid(uid) ? 0 : FS_R_TARGET_NOT_FOUND;
+}
+
+// bool IsSaveDataExisting(const Uid &): this title's save of the local user
+static uint8_t own_save_exists(const uint64_t *uid) {
+    ready();
+    return (uint8_t)my_uid(uid);
+}
+
+// Result CleanDirectoryRecursively(const char *path): everything under path goes, path itself stays
+static uint32_t clean_directory(const char *path) {
+    char p[PATH_CAP];
+    uint32_t r = save_change_path(path, p, sizeof p);
+    if (r) return r;
+    if (plat_fs_kind(p) != PLAT_FS_DIR) return FS_R_PATH_NOT_FOUND;
+    Listing l;
+    int e = list_dir(p, &l);
+    if (e) return fs_result(e);
+    int bad = 0;
+    for (int i = 0; i < l.n && !bad; i++) {
+        char *child = join(p, l.e[i].name);
+        bad = remove_tree(child);
+        free(child);
+    }
+    listing_free(l.e, l.n);
+    return bad ? FS_R_INVALID_ARGUMENT : 0;
 }
 
 static uint32_t mount_temp(const char *name) {
@@ -1132,15 +1173,26 @@ static uint32_t delete_recursive(const char *path) {
 }
 
 static uint32_t open_directory(uint64_t *out, const char *path, int mode) {
-    if (romfs_owns(path)) rt_fatal("fs: OpenDirectory on the RomFS (%s) is not implemented", path);
-    char p[PATH_CAP];
-    uint32_t r = host_path(path, p, sizeof p);
-    if (r) return r;
-    if (!out || mode < 1 || mode > 3) return FS_R_INVALID_ARGUMENT;
-    if (plat_fs_kind(p) != PLAT_FS_DIR) return FS_R_PATH_NOT_FOUND;
     Listing l;
-    int e = list_dir(p, &l);
-    if (e) return fs_result(e);
+    fs_trace("dir", path);
+    if (romfs_owns(path)) {   // the RomFS index lists its folders (romfs.c romfs_list)
+        if (!out || mode < 1 || mode > 3) return FS_R_INVALID_ARGUMENT;
+        l = (Listing){0};
+        uint32_t r = romfs_list(path, listing_add, &l);
+        if (r) {
+            if (rt_trace & RT_TRACE_FS) rt_log("fs: RomFS folder %s not listed (result %#x)", path, r);
+            listing_free(l.e, l.n);
+            return r;
+        }
+    } else {
+        char p[PATH_CAP];
+        uint32_t r = host_path(path, p, sizeof p);
+        if (r) return r;
+        if (!out || mode < 1 || mode > 3) return FS_R_INVALID_ARGUMENT;
+        if (plat_fs_kind(p) != PLAT_FS_DIR) return FS_R_PATH_NOT_FOUND;
+        int e = list_dir(p, &l);
+        if (e) return fs_result(e);
+    }
     plat_mutex_lock(&lock);
     for (int i = 0; i < NDIRS; i++)
         if (!dirs[i].used) {
@@ -1210,6 +1262,10 @@ static void ov_mount_save(Cpu *c) { ret_x(c, mount_save(arg_p(c, 0), arg_p(c, 1)
 static void ov_mount_save_ro(Cpu *c) { ret_x(c, mount_save_ro(arg_p(c, 0), arg_x(c, 1), arg_p(c, 2))); }
 static void ov_save_exists(Cpu *c) { ret_x(c, save_exists(arg_x(c, 0), arg_p(c, 1))); }
 static void ov_mount_temp(Cpu *c) { ret_x(c, mount_temp(arg_p(c, 0))); }
+static void ov_mount_device_save(Cpu *c) { ret_x(c, mount_device_save(arg_p(c, 0))); }
+static void ov_ensure_save(Cpu *c) { ret_x(c, ensure_save(arg_p(c, 0))); }
+static void ov_own_save_exists(Cpu *c) { ret_x(c, own_save_exists(arg_p(c, 0))); }
+static void ov_clean_directory(Cpu *c) { ret_x(c, clean_directory(arg_p(c, 0))); }
 static void ov_unmount(Cpu *c) { unmount(arg_p(c, 0)); }
 static void ov_commit(Cpu *c) { ret_x(c, commit(arg_p(c, 0))); }
 static void ov_create_cache(Cpu *c) { ret_x(c, create_cache(I32(0), I64(1), I64(2))); }
@@ -1275,6 +1331,10 @@ HOST_OVERRIDE(S_RENAME_FILE, ov_rename_file);
 HOST_OVERRIDE(S_CREATE_DIRECTORY, ov_create_directory);
 HOST_OVERRIDE(S_DELETE_RECURSIVE, ov_delete_recursive);
 HOST_OVERRIDE(S_OPEN_DIRECTORY, ov_open_directory);
+HOST_OVERRIDE("_ZN2nn2fs19MountDeviceSaveDataEPKc", ov_mount_device_save);
+HOST_OVERRIDE("_ZN2nn2fs14EnsureSaveDataERKNS_7account3UidE", ov_ensure_save);
+HOST_OVERRIDE("_ZN2nn2fs18IsSaveDataExistingERKNS_7account3UidE", ov_own_save_exists);
+HOST_OVERRIDE("_ZN2nn2fs25CleanDirectoryRecursivelyEPKc", ov_clean_directory);
 HOST_OVERRIDE(S_READ_DIRECTORY, ov_read_directory);
 HOST_OVERRIDE(S_CLOSE_DIRECTORY, ov_close_directory);
 HOST_OVERRIDE(S_MOUNT_SAVE, ov_mount_save);
@@ -1459,7 +1519,7 @@ static uint64_t probe_romfs(void) {
     CHECK(write_open == FS_R_UNSUPPORTED_OPEN && write_existing == FS_R_UNSUPPORTED_OPEN,
           "write open -> %#x/%#x, expected 0x6402", write_open, write_existing);
 
-    // Overlays (TOTK_ROMFS_PATCHES, TOTK_ROMFS_MODS): served in place of the original, added files and their folders
+    // Overlays (RFA_ROMFS_PATCHES, RFA_ROMFS_MODS): served in place of the original, added files and their folders
     // exist, bytes equal the overlay file.
     size_t nov = romfs_overlay_count(), ovok = 0;
     for (size_t k = 0; k < nov; k++) {
@@ -1674,7 +1734,7 @@ static void probe_save_tx(const uint64_t *uid) {
     committed = pending;
 
     // the read-only mount shows the committed save and refuses changes
-    CHECK(tx_write(a, 99) && RES(S_MOUNT_SAVE_RO, U("ro"), TOTK_APPLICATION_ID, U(uid)) == 0 &&
+    CHECK(tx_write(a, 99) && RES(S_MOUNT_SAVE_RO, U("ro"), RFA_APPLICATION_ID, U(uid)) == 0 &&
           tx_read("ro:/tx_a.sav") == committed && RES(S_OPEN_FILE, U(&h), U("ro:/tx_a.sav"), FS_OPEN_WRITE) ==
           FS_R_UNSUPPORTED_OPEN && RES(S_CREATE_FILE, U("ro:/x"), 0) == FS_R_UNSUPPORTED_OPEN &&
           RES(S_RENAME_FILE, U("save:/tx_a.sav"), U("ro:/y")) == FS_R_INVALID_PATH, "MountSaveDataReadOnly");
@@ -1698,7 +1758,7 @@ static void probe_save_tx(const uint64_t *uid) {
 static void probe_storage(void) {
     char tmp[PLAT_PATH_MAX * 3], dir[PLAT_PATH_MAX * 3 + 64];
     need(plat_temp_dir(tmp, sizeof tmp), "temporary directory");
-    snprintf(dir, sizeof dir, "%s/totk-probe-fs-%u", tmp, plat_process_id());
+    snprintf(dir, sizeof dir, "%s/ringfit-probe-fs-%u", tmp, plat_process_id());
     remove_tree(dir);
     fs_host_set_profile(dir);
     uint64_t uid[2], other[2], h = 0, h2 = 0, d = 0, l = 0;
@@ -1714,9 +1774,9 @@ static void probe_storage(void) {
     CHECK(RES(S_MOUNT_SAVE, U("save"), U(other)) == FS_R_TARGET_NOT_FOUND, "MountSaveData for another user");
     CHECK(RES(S_MOUNT_SAVE, U("save"), U(uid)) == 0, "MountSaveData");
     CHECK(RES(S_MOUNT_SAVE, U("save"), U(uid)) == FS_R_ALREADY_EXISTS, "MountSaveData twice");
-    CHECK((CALL(S_SAVE_EXISTS, TOTK_APPLICATION_ID, U(uid)) & 0xff) == 1 &&
-          (CALL(S_SAVE_EXISTS, TOTK_APPLICATION_ID + 0x1000, U(uid)) & 0xff) == 0, "IsSaveDataExisting");
-    CHECK(RES(S_MOUNT_SAVE_RO, U("other"), TOTK_APPLICATION_ID + 0x1000, U(uid)) == FS_R_TARGET_NOT_FOUND,
+    CHECK((CALL(S_SAVE_EXISTS, RFA_APPLICATION_ID, U(uid)) & 0xff) == 1 &&
+          (CALL(S_SAVE_EXISTS, RFA_APPLICATION_ID + 0x1000, U(uid)) & 0xff) == 0, "IsSaveDataExisting");
+    CHECK(RES(S_MOUNT_SAVE_RO, U("other"), RFA_APPLICATION_ID + 0x1000, U(uid)) == FS_R_TARGET_NOT_FOUND,
           "MountSaveDataReadOnly of another title");
     CHECK(!fs_save_busy(), "idle at start");
 

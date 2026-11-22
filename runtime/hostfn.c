@@ -3,7 +3,7 @@
 // linker tables, the registry behind them, and the calls between host and guest (rt_call, rt_original).
 //
 // Every registered function dispatches through hostfn_entry, which counts the call (only while hostfn_count is on or
-// under TOTK_TRACE=host), traces the first one (TOTK_TRACE=host) and tail-calls the real function. The registry is
+// under RFA_TRACE=host), traces the first one (RFA_TRACE=host) and tail-calls the real function. The registry is
 // fixed by hostfn_seal, which builds the dispatch table; guest threads start after that, so lookups need no lock.
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,7 +35,7 @@ typedef struct {
     const char *name;
     GuestFn fn;
     uint64_t original;   // observers: the guest definition rt_original calls
-    uint64_t calls;      // with TOTK_TRACE=host only (hostfn_report)
+    uint64_t calls;      // with RFA_TRACE=host only (hostfn_report)
     int blocking;        // runs with the virtual core given up (hostfn_blocking)
 } Slot;
 static Slot slots[MAX_HOSTFN];
@@ -47,7 +47,7 @@ static int sealed;
 // The call count (hostfn_calls): one counter per calling thread, each on its own cache line, written only by that
 // thread. A locked add on a per-function counter beside the read-mostly slot fields made the game threads share and
 // bounce those lines on every host call (1.4.3 town: about 1% of the game threads' time in hostfn_entry). Only the
-// probes and TOTK_TRACE=host read it, so a game run does not count: hostfn_entry tests one rt_trace word for both.
+// probes and RFA_TRACE=host read it, so a game run does not count: hostfn_entry tests one rt_trace word for both.
 #define MAX_COUNTERS 4096
 typedef struct { _Alignas(64) uint64_t n; } Counter;
 static Counter counters[MAX_COUNTERS];
@@ -149,7 +149,7 @@ __attribute__((noinline)) static void hostfn_tracked(Cpu *c, GuestFn fn) {
 }
 
 // nn::fs: the call waits for the disk and the OS, and on the Switch it is an IPC request that blocks its thread, so
-// the thread gives its virtual core up for it. TOTK_CORE_DIAG found the game's loader threads (priority 58) holding
+// the thread gives its virtual core up for it. RFA_CORE_DIAG found the game's loader threads (priority 58) holding
 // a core through CloseFile and CreateCacheStorage while job workers and better threads waited 2-6 ms for it.
 __attribute__((noinline)) static void hostfn_blocking(Cpu *c, GuestFn fn) {
     int away = kern_core_away();
@@ -163,7 +163,7 @@ void hostfn_count(int on) {
     else __atomic_fetch_and(&rt_trace, ~(unsigned)RT_TRACE_HOSTCOUNT, __ATOMIC_RELAXED);
 }
 
-// The counted path of hostfn_entry: the call count, and under TOTK_TRACE=host the first call of each function.
+// The counted path of hostfn_entry: the call count, and under RFA_TRACE=host the first call of each function.
 __attribute__((noinline, cold)) static void hostfn_watch(Cpu *c, Slot *s) {
     uint64_t *k = thread_calls;
     if (__builtin_expect(!k, 0)) k = counter_new();

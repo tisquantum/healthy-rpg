@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-// The frame generator frame_gen names (TOTK_FRAME_GEN, live: read again after a settings change): off, or AMD FSR 3 on
+// The frame generator frame_gen names (RFA_FRAME_GEN, live: read again after a settings change): off, or AMD FSR 3 on
 // the FidelityFX SDK. The one place that reads the string; an unknown value is off.
 typedef enum { VK_FG_OFF, VK_FG_FSR3 } VkFgEngine;
 VkFgEngine vk_fg_engine(void);
@@ -59,11 +59,11 @@ int vk_fg_prepare(VkCommandBuffer cb, const VkFgScene *s);
 // window texture, into an RGBA8 image of the SDK's. No pass open, earlier writes visible (vk_exec_barrier).
 int vk_fg_hudless(VkCommandBuffer cb, VkImage src, VkFormat fmt, uint32_t level, uint32_t layer, uint32_t w, uint32_t h);
 // The optical flow and the interpolation into cb, after the frame's last draw into the window texture win (fmt, w x h,
-// GENERAL, level 0); fence: the submission's timeline value, frame: the present this frame will be (TOTK_FG_SHOT).
+// GENERAL, level 0); fence: the submission's timeline value, frame: the present this frame will be (RFA_FG_SHOT).
 // 1: a frame between the last one and this was made.
 int vk_fg_generate(VkCommandBuffer cb, uint64_t fence, uint64_t frame, VkImage win, VkFormat fmt, uint32_t w,
                    uint32_t h);
-// GPU timestamps of the frame's steps (TOTK_FG_TIMES, default on with frame generation): FG_T_MV0 resets the frame's
+// GPU timestamps of the frame's steps (RFA_FG_TIMES, default on with frame generation): FG_T_MV0 resets the frame's
 // slot, so it comes first in the frame.
 enum { FG_T_MV0, FG_T_MV1, FG_T_PREP0, FG_T_PREP1, FG_T_HL0, FG_T_HL1, FG_T_FI0, FG_T_FI1, FG_T_N };
 void vk_fg_mark(VkCommandBuffer cb, int which);
@@ -71,7 +71,7 @@ void vk_fg_cpu(uint64_t ns);   // replay-thread time the frame generation record
 // vk_dlaa.c vk_dlaa_frame, each present before the frame state is cleared: the frame's counts and times.
 void vk_fg_frame(void);
 void vk_fg_exit_log(void);   // vk_backend.c gfx_exit_log: the run's counts and times, once
-// vk_backend.c present_image (testing, TOTK_FG_TEST): 1 = the frame's generated picture, 2 = its picture before the
+// vk_backend.c present_image (testing, RFA_FG_TEST): 1 = the frame's generated picture, 2 = its picture before the
 // HUD in place of the window texture (*img, *fmt). 0: the present is left as it is.
 int vk_fg_present_swap(VkImage *img, VkFormat *fmt);
 // vk_backend.c present_image, after vk_dlaa_frame: the picture generated between the last frame and the one just

@@ -1,7 +1,7 @@
 """recomp/gen.py's lift cache (<mod>/lift_cache.json) on a module it makes itself: a run with unchanged inputs reuses
 every chunk, a changed patch site, spin wait or function hook lifts only the chunk that holds it, a site two ordered
 sets contest tests its pick byte (recomp/patches.py `ordered`) while one ordered set alone is emitted as an unordered
-one, a chunk file or cache entry changed behind the cache's back is not taken, a cache that cannot be written only warns, TOTK_LIFT_CACHE=0 and a change to
+one, a chunk file or cache entry changed behind the cache's back is not taken, a cache that cannot be written only warns, RFA_LIFT_CACHE=0 and a change to
 the generator's sources or options lift everything, and the output always equals a --no-cache lift's, folded.txt
 included. No game files.
 
@@ -74,7 +74,7 @@ class LiftCache(unittest.TestCase):
     def gen(self, patches, out='gen', *extra, env=None):
         p = self.d / 'patches.txt'
         p.write_text(patches)
-        env = {**os.environ, 'TOTK_LIFT_CACHE': '', **(env or {})}
+        env = {**os.environ, 'RFA_LIFT_CACHE': '', **(env or {})}
         r = subprocess.run([sys.executable, str(ROOT / 'recomp' / 'gen.py'), '--exefs', str(self.d / 'exefs'),
                             '--out', str(self.d / out), '--modules', 'main', '--jobs', '1', '--chunk-fns', '1',
                             '--patches', str(p), *extra], capture_output=True, text=True, env=env)
@@ -243,8 +243,8 @@ class LiftCache(unittest.TestCase):
 
     def test_environment_switch(self):
         self.gen(patch_file(MOV_W8_200))
-        self.assertEqual(self.gen(patch_file(MOV_W8_200), env={'TOTK_LIFT_CACHE': '0'})['chunks_reused'], 0)
-        self.assertIn('lifting every chunk (TOTK_LIFT_CACHE=0)', self.stderr)
+        self.assertEqual(self.gen(patch_file(MOV_W8_200), env={'RFA_LIFT_CACHE': '0'})['chunks_reused'], 0)
+        self.assertIn('lifting every chunk (RFA_LIFT_CACHE=0)', self.stderr)
         self.assertEqual(self.gen(patch_file(MOV_W8_200))['chunks_reused'], 3)
 
     def test_emitter_options_are_in_the_key(self):
@@ -263,7 +263,7 @@ class LiftCache(unittest.TestCase):
         def run():
             r = subprocess.run([sys.executable, str(copy / 'recomp' / 'gen.py'), '--exefs', str(self.d / 'exefs'),
                                 '--out', str(self.d / 'gen'), '--modules', 'main', '--jobs', '1', '--chunk-fns', '1'],
-                               capture_output=True, text=True, env={**os.environ, 'TOTK_LIFT_CACHE': ''})
+                               capture_output=True, text=True, env={**os.environ, 'RFA_LIFT_CACHE': ''})
             self.assertEqual(r.returncode, 0, r.stderr)
             return json.loads((self.d / 'gen' / 'main' / 'manifest.json').read_text())['stats']['chunks_reused']
 

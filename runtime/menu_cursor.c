@@ -15,18 +15,18 @@
 //    0x450 bytes with the same field stores, so its layout is 1.0.0's);
 //  - the screen's reserved node (+0x150) and request bits (+0x175, bit 2) and its draw target byte (+0x16c): the same
 //    stores at 1.4.3 main+0x87903c.
-// The other fields are 1.0.0's; menu_cursor logs what it reads the first time a menu opens (TOTK_MENU_CURSOR_LOG=1:
+// The other fields are 1.0.0's; menu_cursor logs what it reads the first time a menu opens (RFA_MENU_CURSOR_LOG=1:
 // every screen change), so a field that moved shows as a menu with no nodes or boxes off the layout.
 //
 // Only while keyboard and mouse are the device used last (input_kbm_last): a gamepad player sees the menus unchanged.
-// TOTK_MENU_CURSOR (live, default 1): 0 leaves the menus to the keys and the pad.
+// RFA_MENU_CURSOR (live, default 1): 0 leaves the menus to the keys and the pad.
 //
-// With TOTK_MAP_CLICK=1 (live, default 0: one key per controller button) input.c makes the left mouse button A on the
-// map (menu_cursor_map), so a click acts at the map's cursor. The map is found only while TOTK_MENU_CURSOR is on.
+// With RFA_MAP_CLICK=1 (live, default 0: one key per controller button) input.c makes the left mouse button A on the
+// map (menu_cursor_map), so a click acts at the map's cursor. The map is found only while RFA_MENU_CURSOR is on.
 //
 // The same read of the open screens tells input.c when a dialogue box is on screen (menu_cursor_dialogue), where the
 // left mouse button presses B (it advances the text and skips its scroll) and the right one A, instead of their
-// bindings (Y by default, which opens the dialogue log, and ZL). TOTK_DIALOGUE_CLICK (live, default 0: one key per
+// bindings (Y by default, which opens the dialogue log, and ZL). RFA_DIALOGUE_CLICK (live, default 0: one key per
 // controller button) switches that on its own: it does not need the pointer.
 #include <math.h>
 #include <stdint.h>
@@ -182,7 +182,7 @@ static void layout_name(uint64_t scr, char *out, size_t n) {
 // A D-pad strip has no focus box either while it is held open: *strip is ShortCut_00 being open. *camera is the
 // Purah Pad's camera (the ability wheel's camera): the frame and its pointer CameraPointer_00 open without AppMap_00,
 // which the Scope has with them.
-// TOTK_MENU_CURSOR_LOG=1 logs the open screens whenever the set changes.
+// RFA_MENU_CURSOR_LOG=1 logs the open screens whenever the set changes.
 enum { SM_COUNT = 0x8, SM_SCREENS = 0x10 };
 #define DIALOGUE_SCREEN "MessageDialog_00"   // the box a character's lines and the game's messages are shown in
 #define DIALOGUE_GAP_MS 500                  // how long after the box closed a click is still the dialogue's
@@ -194,7 +194,7 @@ static int map_open(int *strip, int *camera) {
     uint64_t arr = rd64(sm + SM_SCREENS);
     *strip = *camera = 0;
     if (n <= 0 || n > 1024 || !ok_at(arr, 8ull * (uint64_t)n)) return 0;
-    const char *e = cfg_get("TOTK_MENU_CURSOR_LOG");
+    const char *e = cfg_get("RFA_MENU_CURSOR_LOG");
     int verbose = e && !strcmp(e, "1"), pad = 0, map = 0, bg = 0, pointer = 0;
     char list[1024];
     size_t len = 0;
@@ -317,7 +317,7 @@ static int gameplay_screen(const char *nm) {
 
 static volatile int32_t g_pointer;   // a menu has the pointer: input_cursor_allowed releases the capture
 static volatile int32_t g_map;       // the Purah Pad's map is open (not the Scope): the mouse moves its cursor
-static volatile int32_t g_dialogue;  // a dialogue box is on screen and TOTK_DIALOGUE_CLICK is on: left B, right A
+static volatile int32_t g_dialogue;  // a dialogue box is on screen and RFA_DIALOGUE_CLICK is on: left B, right A
 static volatile int32_t g_menu;      // a menu screen has the focus box, from either device (the scroll wheel's steps)
 static volatile int32_t g_strip;     // a D-pad strip's screen is open (the scroll wheel's steps along it)
 static volatile int32_t g_camera;    // the Purah Pad's camera is open (the scroll wheel zooms it)
@@ -331,14 +331,14 @@ int menu_cursor_camera(void) { return __atomic_load_n(&g_camera, __ATOMIC_RELAXE
 
 static int enabled(void) {
     if (!RT_V143) return 0;
-    const char *v = cfg_get("TOTK_MENU_CURSOR"), *in = cfg_get("TOTK_INPUT");
+    const char *v = cfg_get("RFA_MENU_CURSOR"), *in = cfg_get("RFA_INPUT");
     return !(v && !strcmp(v, "0")) && !(in && !strcmp(in, "none"));
 }
 // The left click in dialogue: its own setting, on with the menu cursor off too
 static int dialogue_enabled(void) {
     if (!RT_V143) return 0;
-    const char *in = cfg_get("TOTK_INPUT");
-    return cfg_bool("TOTK_DIALOGUE_CLICK") && !(in && !strcmp(in, "none"));
+    const char *in = cfg_get("RFA_INPUT");
+    return cfg_bool("RFA_DIALOGUE_CLICK") && !(in && !strcmp(in, "none"));
 }
 
 static void set_pointer(int on) {
@@ -358,7 +358,7 @@ static int picture_pos(float *px, float *py) {
 static void log_screen(const Focus *f, const char *nm, int n, float lw, float lh, const Xf *t, int stale) {
     static uint64_t last;
     static int lines;
-    const char *e = cfg_get("TOTK_MENU_CURSOR_LOG");
+    const char *e = cfg_get("RFA_MENU_CURSOR_LOG");
     int verbose = e && !strcmp(e, "1");
     if (f->screen == last || (!verbose && lines >= 6)) return;
     last = f->screen, lines++;
@@ -375,7 +375,7 @@ void menu_cursor_poll(uint64_t *buttons) {
     if (!inited) {
         inited = 1;
         main_lo = MOD_MAIN_BASE, main_hi = MOD_MAIN_BASE + MAIN_SIZE;
-        if (RT_V143) rt_log("menu_cursor: on for 1.4.3 (TOTK_MENU_CURSOR=0 turns it off)");
+        if (RT_V143) rt_log("menu_cursor: on for 1.4.3 (RFA_MENU_CURSOR=0 turns it off)");
     }
     int cursor = enabled(), talk = dialogue_enabled();
     if (!cursor && !talk) {
@@ -395,13 +395,13 @@ void menu_cursor_poll(uint64_t *buttons) {
     // Between two lines of a conversation the game closes the box and opens it again, so a click made in that gap still
     // counts as dialogue for DIALOGUE_GAP_MS after the box was last open. The first clicks after a conversation fall
     // in it too and are B or A, as they are for a player who taps the button through the last line.
-    // TOTK_MENU_CURSOR_LOG=1 logs how long each gap was.
+    // RFA_MENU_CURSOR_LOG=1 logs how long each gap was.
     static uint64_t dialogue_seen;
     int box = talk && dialogue_shown();
     if (!talk) dialogue_seen = 0;
     if (box) {
         static int gap_lines;
-        const char *e = cfg_get("TOTK_MENU_CURSOR_LOG");
+        const char *e = cfg_get("RFA_MENU_CURSOR_LOG");
         uint64_t gap = dialogue_seen ? now - dialogue_seen : 0;
         if (gap > 30 && gap < 5000 && gap_lines < 100 && e && !strcmp(e, "1"))
             gap_lines++, rt_log("menu_cursor: the dialogue box was closed for %llu ms", (unsigned long long)gap);
@@ -410,7 +410,7 @@ void menu_cursor_poll(uint64_t *buttons) {
     int dialogue = box || (dialogue_seen && now - dialogue_seen < DIALOGUE_GAP_MS);
     if (dialogue && !dialogue_logged)
         dialogue_logged = 1, rt_log("menu_cursor: a dialogue box is open (" DIALOGUE_SCREEN "): left click is B, "
-                                    "right click A (TOTK_DIALOGUE_CLICK=1)");
+                                    "right click A (RFA_DIALOGUE_CLICK=1)");
     __atomic_store_n(&g_dialogue, dialogue, __ATOMIC_RELAXED);
     if (!cursor) {
         set_pointer(0);

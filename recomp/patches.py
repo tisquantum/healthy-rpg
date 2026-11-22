@@ -326,7 +326,7 @@ def header_text(table, marker):
                   f'#define RT_PLUGIN_WRITE_COUNT {len(writes)}',
                   '// X(plugin index, module, offset, old word, new word): what the init writes into game modules',
                   '#define RT_PLUGIN_WRITES(X) ' + ' '.join(writes),
-                  '// X(module, offset): the hook entries (seed lines) TOTK_PLUGIN_TRACE counts (runtime/plugin_init.c)',
+                  '// X(module, offset): the hook entries (seed lines) RFA_PLUGIN_TRACE counts (runtime/plugin_init.c)',
                   '#define RT_PLUGIN_ROOTS(X) ' + ' '.join(f'X("{n}", {o:#x})' for n in names
                                                           for o in sorted(table.plugins[n]['seeds'])), '']
     picks = table.picks()

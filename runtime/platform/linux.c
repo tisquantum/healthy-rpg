@@ -1259,7 +1259,7 @@ const char *plat_user_locale(void) {
 // fixed paths expect it while the host still has CJK fonts that would do. So ask fontconfig first: it is the database
 // Tk/Xft and every other Linux toolkit reads, it knows /app/share/fonts, the XDG data dirs, /run/host/fonts and the
 // per-user dirs, and adding a font there is enough -- the menu does not need to learn about it. The fixed
-// distribution paths stay as the fallback for a system without fontconfig, and TOTK_MENU_FONT overrides both.
+// distribution paths stay as the fallback for a system without fontconfig, and RFA_MENU_FONT overrides both.
 //
 // fontconfig is loaded with dlopen rather than linked, so a host without libfontconfig (a bare container) still builds
 // and runs and just takes the fallback. The runtime already links -ldl for the NVIDIA libraries.
@@ -1378,7 +1378,7 @@ static int fc_font_for(const char *lang, char *out, size_t cap) {
     return ok;
 }
 
-// See platform.h. TOTK_MENU_FONT names a file to use for every CJK language; then fontconfig; then the fixed paths,
+// See platform.h. RFA_MENU_FONT names a file to use for every CJK language; then fontconfig; then the fixed paths,
 // which are the normal layout on SteamOS and the distributions that predate fontconfig's own lookup.
 int plat_font_path(const char *lang, char *out, size_t cap) {
     static const char *files[] = {
@@ -1390,12 +1390,12 @@ int plat_font_path(const char *lang, char *out, size_t cap) {
     };
     if (!cjk_lang(lang)) return 0;
     char override[PATH_MAX];
-    if (plat_getenv("TOTK_MENU_FONT", override, sizeof override) && plat_file_exists(override))
+    if (plat_getenv("RFA_MENU_FONT", override, sizeof override) && plat_file_exists(override))
         return snprintf(out, cap, "%s", override) < (int)cap;
     // menu_font_fontconfig=0 skips the fontconfig lookup and keeps the five fixed paths, for a player whose fontconfig
-    // resolves to a face the font parser cannot read. Read through cfg_bool like every other switch, so totk.ini and
-    // the TOTK_ variable both work and the menu can grey it out.
-    if (cfg_bool("TOTK_MENU_FONT_FONTCONFIG") && fc_font_for(lang, out, cap) && plat_file_exists(out)) return 1;
+    // resolves to a face the font parser cannot read. Read through cfg_bool like every other switch, so ringfit.ini and
+    // the RFA_ variable both work and the menu can grey it out.
+    if (cfg_bool("RFA_MENU_FONT_FONTCONFIG") && fc_font_for(lang, out, cap) && plat_file_exists(out)) return 1;
     for (size_t i = 0; i < sizeof files / sizeof *files; i++)
         if (plat_file_exists(files[i])) return snprintf(out, cap, "%s", files[i]) < (int)cap;
     return 0;
@@ -1435,14 +1435,14 @@ int plat_stderr_path(char *out, size_t cap) {
 
 // ---- process
 
-#ifdef TOTK_PGO_GEN
+#ifdef RFA_PGO_GEN
 // compiler-rt's profile runtime (an instrumented build, tools/build_game.py --pgo gen). It writes its counters from an
 // atexit handler, which _exit skips; __llvm_profile_dump writes them once and makes later writes no-ops.
 int __llvm_profile_dump(void);
 #endif
 
 void plat_exit(int code) {
-#ifdef TOTK_PGO_GEN
+#ifdef RFA_PGO_GEN
     __llvm_profile_dump();
 #endif
     fflush(stdout);
@@ -1938,12 +1938,12 @@ void plat_ipc_close(PlatIpc *p) {
 
 
 // ---- restart
-// TOTK_RESTART_WAIT names the process that called plat_restart, as its id and start time (field 22 of /proc/<pid>/stat,
+// RFA_RESTART_WAIT names the process that called plat_restart, as its id and start time (field 22 of /proc/<pid>/stat,
 // clock ticks after boot): a process that has only reused the id is not waited for. Waiting keeps the new process off
 // the old one's files (the log it moves at start, the saves) until the old one is gone. The new process gets no
 // descriptor past stderr (glibc 2.34's closefrom file action), and the default signal mask and dispositions, whatever
 // the calling thread had.
-#define RESTART_WAIT "TOTK_RESTART_WAIT"
+#define RESTART_WAIT "RFA_RESTART_WAIT"
 
 // The start time of process pid (field 22 of its /proc stat line), 0 when it is gone.
 static unsigned long long process_start(int pid) {

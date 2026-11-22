@@ -7,11 +7,11 @@ recomp/gen.py, tools/build_game.py, tools/make_romfs_patches.py and tools/prepar
 <temp>/logs/<step>-<tool>.log and is read for progress. No Win32 call here: the host check is a small C program built
 with the bundled clang (hostcheck.c).
 
-Install folder: exefs/, romfs/ (romfs.bin, index.json), profile/, shared-fonts/ (Chinese and Korean text), totk.exe
+Install folder: exefs/, romfs/ (romfs.bin, index.json), profile/, shared-fonts/ (Chinese and Korean text), ringfit.exe
 and its DLLs, nvngx_dlss.dll (with --dlss), romfs-index.bin, romfs-patches/, romfs-patches-xbox/,
 romfs-patches-xbox-label/, romfs-patches-pc/, romfs-patches-<w>x<h>/ and romfs-patches-<style>-<w>x<h>/ (for the
-screen shapes and the prompts style this player needs, installer/screens.py), totk_xlate.exe, the
-shader state of totk.exe --prepare-shaders, totk.ini, totk-install.json, and on Windows build-kit/ (Kit): the release
+screen shapes and the prompts style this player needs, installer/screens.py), ringfit_xlate.exe, the
+shader state of ringfit.exe --prepare-shaders, ringfit.ini, ringfit-install.json, and on Windows build-kit/ (Kit): the release
 folder the steps after the kit step run from, and the game's rebuild with them.
 Temp folder (build-cache/work in the install folder on Windows, .setup-temp there on Linux, <temp>/<dest name>-<hash>
 with --temp or in a repository; installer/layout.py temp_for): check/ (ExeFS of both inputs, the host check),
@@ -24,7 +24,7 @@ lift or compile.
 Install folder build-cache/: cheats.status (tools/cheats.py), exefs.status and exefs.data (tools/exefs_patches.py),
 plugins.status (tools/exefs_plugins.py; plugins.stale is the game's list of plugins whose start differed) and
 rebuild.txt, the command that starts this setup in its rebuild mode on the install folder (installer/gui.py --rebuild),
-one argument per line, relative to the install folder for the build kit; totk.exe runs it at start when an enabled mod
+one argument per line, relative to the install folder for the build kit; ringfit.exe runs it at start when an enabled mod
 has code cheats the build lacks (runtime/cheats.c).
 """
 import hashlib
@@ -54,7 +54,7 @@ from extract_exefs import (common_tickets, container_entries, load_keys, nca_ctr
                            program_nca)
 
 GiB = 1 << 30
-DEST_EXTRA = 4 * GiB      # beside the RomFS: shader and pipeline caches (about 2 GB), exefs, totk.exe, seed files
+DEST_EXTRA = 4 * GiB      # beside the RomFS: shader and pipeline caches (about 2 GB), exefs, ringfit.exe, seed files
 TEMP_NEED = 3 * GiB       # generated C (about 0.9 GB) and objects
 KIT_NEED = 1 * GiB        # the build kit (Kit), about 0.65 GB
 HOSTCHECK = Path(__file__).resolve().parent / 'hostcheck.c'
@@ -150,7 +150,7 @@ def linux_kernel():
 def link_output_locked(log):
     """Whether a build failed because another program holds the exe the linker writes: ld.lld cannot write it and clang
     cannot remove it (Permission denied). A game started from the temp build folder does that, and so does an
-    antivirus that flagged or quarantined the new totk.exe there (#1122)."""
+    antivirus that flagged or quarantined the new ringfit.exe there (#1122)."""
     try:
         text = Path(log).read_text(encoding='utf-8', errors='replace')
     except OSError:
@@ -402,7 +402,7 @@ class Check(Step):
                     raise InstallError('check.keys_no_header_key')
         if (sys.platform == 'linux' and ctx.will_run('prepare')
                 and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))):
-            # totk --prepare-shaders opens a window and needs a present-capable queue family; without a display it
+            # ringfit --prepare-shaders opens a window and needs a present-capable queue family; without a display it
             # fails after lift and compile (~15 min), so stop here
             raise InstallError('check.no_display')
         ctx.lang = lang
@@ -1042,7 +1042,7 @@ class Lift(Step):
     def key(self, ctx):
         # fingerprint takes a file's name and content only; the paths under mods/ go in too, because tools/cheats.py
         # and tools/exefs_patches.py name each patch set after its mod folder, so a renamed folder needs a lift
-        # A mod plugin is built by running its init on a totk.exe of this build (tools/exefs_plugins.py), so the
+        # A mod plugin is built by running its init on a ringfit.exe of this build (tools/exefs_plugins.py), so the
         # runtime is in the key too when there is one, and this file, which runs that stage: a plugin stage that failed
         # (warn.plugins_skipped, the game built without the plugins) runs again once a release changes it.
         files = cheat_files(ctx) + exefs_files(ctx) + plugin_files(ctx)
@@ -1058,7 +1058,7 @@ class Lift(Step):
 
     def run(self, ctx):
         # gen/ of the last run stays: gen.py lifts again only the chunks whose inputs changed
-        # (gen/<mod>/lift_cache.json; TOTK_LIFT_CACHE=0 lifts all), rewrites only those whose C changed (and removes
+        # (gen/<mod>/lift_cache.json; RFA_LIFT_CACHE=0 lifts all), rewrites only those whose C changed (and removes
         # the ones a smaller partition no longer has), so Ninja recompiles only those
         layout, rep, gen = ctx.layout, ctx.reporter, ctx.temp / 'gen'
         (gen / STAMP).unlink(missing_ok=True)
@@ -1100,7 +1100,7 @@ class Lift(Step):
                 patches = ctx.temp / out
         args = ['--exefs', ctx.dest / 'exefs', '--out', gen]
         # The mods' exlaunch plugins (tools/exefs_plugins.py, after the design in #845 by itaskaev2): a lift with the
-        # plugins in the layout, a totk.exe of it in build/ (the compile step's folder, so it recompiles only what
+        # plugins in the layout, a ringfit.exe of it in build/ (the compile step's folder, so it recompiles only what
         # the hook sites change after), the plugin service run, and the plugins' patch sets for the lift below. A
         # refused plugin gets its reason in plugins.status; a failed stage costs the plugins, not the install.
         plugins = plugin_files(ctx)
@@ -1112,11 +1112,11 @@ class Lift(Step):
             if not code:
                 code, log = run_tool(ctx, 'lift', layout.tools / 'build_game.py', build_args(ctx, gen))
             if not code:
-                # the service run's totk.exe loads its DLLs from its own folder, as the installed one does
+                # the service run's ringfit.exe loads its DLLs from its own folder, as the installed one does
                 for dll in layout.dlls:
                     replace_file(dll, ctx.temp / 'build' / dll.name)
                 code, log = run_tool(ctx, 'lift', layout.tools / 'exefs_plugins.py', [
-                    '--exe', ctx.temp / 'build' / ('totk' + EXE), '--out', ctx.temp / 'plugins', '--mods',
+                    '--exe', ctx.temp / 'build' / ('ringfit' + EXE), '--out', ctx.temp / 'plugins', '--mods',
                     ctx.dest / 'mods', '--patches', patches, '--patches-out', ctx.temp / 'patches-plugins.txt',
                     '--status', plugins_status(ctx)])
                 # exit 1 with a status file: refused plugins, their reasons in it; the rest goes on
@@ -1167,7 +1167,7 @@ NINJA_LINE = re.compile(r'^\[(\d+)/(\d+)\] ')
 
 
 def runtime_key(ctx):
-    """Fingerprint of what totk.exe is built from besides the lifted code: the runtime, the toolchain and the build
+    """Fingerprint of what ringfit.exe is built from besides the lifted code: the runtime, the toolchain and the build
     tools. Shader preparation depends on these, not on the code cheats a lift adds."""
     layout, cpu = ctx.layout, getattr(ctx, 'cpu', 'v3')
     # without the lines that name clang's folder: the build kit of a moved install folder is the same toolchain
@@ -1180,7 +1180,7 @@ def runtime_key(ctx):
 
 
 def build_args(ctx, gen):
-    """tools/build_game.py's arguments for a totk.exe of the lifted C in gen, built in <temp>/build."""
+    """tools/build_game.py's arguments for a ringfit.exe of the lifted C in gen, built in <temp>/build."""
     layout, dest = ctx.layout, ctx.dest
     cpu = getattr(ctx, 'cpu', 'v3')
     lib = layout.runtime_lib_for(cpu)
@@ -1200,14 +1200,14 @@ class Compile(Step):
     id = 'compile'
 
     def key(self, ctx):
-        # The release string too: build_game.py bakes the VERSION of the tools' folder into totk.exe (the menu's title
+        # The release string too: build_game.py bakes the VERSION of the tools' folder into ringfit.exe (the menu's title
         # line), and a release that leaves the lift and the runtime alone would otherwise keep the old exe and its
         # old version.
         return fingerprint('compile-4', ctx.keys['lift'], runtime_key(ctx), ctx.layout.release,
                            ctx.layout.pgo(game_version(ctx)) or 'no profile')
 
     def current(self, ctx, record):
-        exe = ctx.dest / ('totk' + EXE)
+        exe = ctx.dest / ('ringfit' + EXE)
         if not exe.is_file() or not (ctx.dest / 'romfs-index.bin').is_file():
             return False
         if not all((ctx.dest / d.name).is_file() for d in ctx.layout.dlls):
@@ -1230,7 +1230,7 @@ class Compile(Step):
         rep.progress('compile', 'compile', force=True)
         cpu = getattr(ctx, 'cpu', 'v3')
         code, log = run_tool(ctx, 'compile', layout.tools / 'build_game.py', build_args(ctx, ctx.temp / 'gen'), parse)
-        exe = build / ('totk' + EXE)
+        exe = build / ('ringfit' + EXE)
         if code and link_output_locked(log):
             raise InstallError('compile.exe_locked', path=str(exe), log=str(log))
         if code or not exe.is_file():
@@ -1281,7 +1281,7 @@ class Prepare(Step):
             # Another translator: its cache keys differ, so the old translations would only take space.
             for name in ('shader-cache', 'shader-prepared.bin'):
                 remove(dest / name)
-        # totk.exe starts totk_xlate.exe as a child while it prepares shaders; a preparation that was stopped from
+        # ringfit.exe starts ringfit_xlate.exe as a child while it prepares shaders; a preparation that was stopped from
         # outside leaves that child holding this file, and Windows then refuses to replace it (issue #174).
         try:
             replace_file(layout.xlate, xlate)
@@ -1309,7 +1309,7 @@ class Prepare(Step):
         # input_prompts_folder). All are written on every install, so the menu choices work without another run of
         # the setup. Optional: when one fails, the game keeps the Switch prompts with that layout and the menu says the
         # files are missing, so the setup warns once and goes on. The keyboard and mouse prompts are the PcPrompts
-        # step's: they follow totk.ini's bindings.
+        # step's: they follow ringfit.ini's bindings.
         failed = None
         for style in screens.PAD_PROMPTS:
             out = dest / f'romfs-patches-{style}'
@@ -1350,7 +1350,7 @@ class Prepare(Step):
         if skipped[0]:
             rep.warning('warn.shaders_skipped', count=skipped[0], log=str(log))
 
-        # One shader-cache.pack instead of four files per shader (~117,000): totk.exe reads the pack first.
+        # One shader-cache.pack instead of four files per shader (~117,000): ringfit.exe reads the pack first.
         rep.progress('prepare', 'pack', force=True)
         code, log = run_tool(ctx, 'prepare', layout.tools / 'pack_shader_cache.py', [dest / 'shader-cache'])
         if code:
@@ -1361,9 +1361,9 @@ class Prepare(Step):
 # ---- 6b. Keyboard and mouse prompts
 
 def bind_lines(dest):
-    """The bind_ lines of the install's totk.ini (the Controls tab writes them), '' without the file."""
+    """The bind_ lines of the install's ringfit.ini (the Controls tab writes them), '' without the file."""
     try:
-        text = (dest / 'totk.ini').read_text(encoding='utf-8', errors='replace')
+        text = (dest / 'ringfit.ini').read_text(encoding='utf-8', errors='replace')
     except OSError:
         return ''
     return '\n'.join(s for s in (line.split('#')[0].split(';')[0].strip() for line in text.splitlines())
@@ -1371,12 +1371,12 @@ def bind_lines(dest):
 
 
 def pc_binds(dest):
-    """make_romfs_patches.py's --binds argument for the keyboard and mouse prompts: totk.ini when it has bind_ lines."""
-    return ['--binds', dest / 'totk.ini'] if bind_lines(dest) else []
+    """make_romfs_patches.py's --binds argument for the keyboard and mouse prompts: ringfit.ini when it has bind_ lines."""
+    return ['--binds', dest / 'ringfit.ini'] if bind_lines(dest) else []
 
 
 class PcPrompts(Step):
-    """romfs-patches-pc (16:9), for prompts = pc: the prompts drawn as the keys and mouse buttons of totk.ini's bind_
+    """romfs-patches-pc (16:9), for prompts = pc: the prompts drawn as the keys and mouse buttons of ringfit.ini's bind_
     lines (make_romfs_patches.py --prompts pc --binds), the keyboard defaults without them. Its own step, keyed by those
     lines, so running the setup again after a change of the bindings draws the prompts again and leaves the shaders
     alone. The shaped romfs-patches-pc-<w>x<h> are the Shapes step's, which follows this key. Optional like the Xbox
@@ -1437,7 +1437,7 @@ def stale_parts(dest, now=None):
 def hud_width(dest):
     """The selected HUD cap, with the same default as runtime/cfg.c."""
     try:
-        text = (dest / 'totk.ini').read_text(encoding='utf-8-sig', errors='replace')
+        text = (dest / 'ringfit.ini').read_text(encoding='utf-8-sig', errors='replace')
     except OSError:
         text = ''
     value = (screens.ini_value(text, 'hud_width') or 'full').lower()
@@ -1454,8 +1454,8 @@ def shape_hud(size, hud):
 class Shapes(Step):
     """romfs-patches-<w>x<h> (the UI laid out for a shape, make_romfs_patches.py --aspect) and, with Xbox, PlayStation or
     PC prompts
-    in totk.ini, romfs-patches-<style>-<w>x<h> (that layout with those prompts), for the shapes this player needs:
-    those of the connected displays and of the totk.ini output_res, one folder per shape (installer/screens.py; the
+    in ringfit.ini, romfs-patches-<style>-<w>x<h> (that layout with those prompts), for the shapes this player needs:
+    those of the connected displays and of the ringfit.ini output_res, one folder per shape (installer/screens.py; the
     game maps its resolution to the folder in runtime/romfs.c overlay_init). A setup before this step wrote all 15
     sizes for every prompts style, 64 folders. The key holds the shapes, prompts style and selected HUD width, so a run after a
     monitor or settings change (or its rebuild mode) writes only these again; the game also starts the generator for a
@@ -1530,7 +1530,7 @@ class Shapes(Step):
 
 # ---- 7. NVIDIA DLSS
 
-# NVIDIA's DLSS library, which NGX loads from the folder of totk.exe (runtime/vk_dlaa.c). The setup does not ship it:
+# NVIDIA's DLSS library, which NGX loads from the folder of ringfit.exe (runtime/vk_dlaa.c). The setup does not ship it:
 # with --dlss it downloads NVIDIA's own copy from the DLSS SDK repository (NVIDIA RTX SDK license) at a pinned tag and
 # checks its hash. The game runs without it; dlaa and the DLSS modes then do nothing.
 DLSS_DLL = 'nvngx_dlss.dll'
@@ -1547,7 +1547,7 @@ def nvidia_rtx(host):
 
 
 class Dlss(Step):
-    """With --dlss on Windows and an NVIDIA RTX GPU: nvngx_dlss.dll next to totk.exe. A DLSS library the player put
+    """With --dlss on Windows and an NVIDIA RTX GPU: nvngx_dlss.dll next to ringfit.exe. A DLSS library the player put
     there (another version) is kept. A failed download warns and is tried again on the next run; the game runs
     without it."""
 
@@ -1630,7 +1630,7 @@ class Cleanup(Step):
 
 # Puts the release folder or the build kit (the argument after -c, made absolute: the kit's is relative to the install
 # folder) on sys.path and runs installer.gui with the rest. `-m installer.gui` finds the package only through the
-# release Python's ._pth: the Linux release's Python and the dev-mode embeddable one lack that entry, and totk.exe
+# release Python's ._pth: the Linux release's Python and the dev-mode embeddable one lack that entry, and ringfit.exe
 # starts the command in the install folder.
 REBUILD_BOOT = ('import os, runpy, sys; sys.path.insert(0, os.path.abspath(sys.argv.pop(1))); '
                 "runpy.run_module('installer.gui', run_name='__main__', alter_sys=True)")
@@ -1653,7 +1653,7 @@ def rebuild_command(ctx):
         python = python.with_name('pythonw.exe')
     root, dest = str(layout.root), str(ctx.dest)
     if layouts.uses_kit(layout) and layout.root.resolve() == layouts.kit_folder(ctx.dest).resolve():
-        # the build kit: paths relative to the install folder, which totk.exe resolves against its own folder and
+        # the build kit: paths relative to the install folder, which ringfit.exe resolves against its own folder and
         # starts the command in, so a moved install folder keeps its rebuild
         python = Path(layouts.KIT) / python.relative_to(layout.root)
         root, dest = layouts.KIT, '.'
@@ -1661,7 +1661,7 @@ def rebuild_command(ctx):
 
 
 def write_rebuild_command(ctx):
-    """build-cache/rebuild.txt in the install folder: rebuild_command, one argument per line, for totk.exe."""
+    """build-cache/rebuild.txt in the install folder: rebuild_command, one argument per line, for ringfit.exe."""
     cache = ctx.dest / 'build-cache'
     cache.mkdir(exist_ok=True)
     tmp = cache / 'rebuild.txt.tmp'

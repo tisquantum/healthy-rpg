@@ -3,7 +3,7 @@ a synthetic exlaunch-shaped record with one inline hook that passes, and one bad
 code the hooks reach; the patch lines of the three hook kinds; and what recomp/patches.py and recomp/gen.py make of
 those lines (the hook call, the stub's return, the unpatched copy a replace hook's trampoline reaches, the start-up
 record in patches.h). The start-up comparison itself runs in the game (runtime/plugin_init.c plugins_start); its
-mods.c side is in totk.exe --probe-mods. No game files.
+mods.c side is in ringfit.exe --probe-mods. No game files.
 
 Run with .venv (lz4 and numpy, as recomp/): python tests/exefs_plugins_test.py
 """
@@ -396,7 +396,7 @@ class PerPlugin(unittest.TestCase):
             f.parent.mkdir(parents=True)
             f.write_bytes(nso(PLUGIN_TEXT) + name.encode())
             self.files.append(f)
-        (self.d / 'patches.txt').write_text('set fps60 TOTK_FPS60 1\n')
+        (self.d / 'patches.txt').write_text('set fps60 RFA_FPS60 1\n')
         self.runs = []
         saved = xp.run, xp.hook_impls
         self.real_run = xp.run
@@ -425,7 +425,7 @@ class PerPlugin(unittest.TestCase):
     def test_each_plugin_alone(self):
         out, status, patched = self.d / 'rec', self.d / 'plugins.status', self.d / 'patches-out.txt'
         argv = sys.argv
-        sys.argv = ['exefs_plugins.py', '--exe', 'totk.exe', '--out', str(out), '--mods', str(self.d / 'mods'),
+        sys.argv = ['exefs_plugins.py', '--exe', 'ringfit.exe', '--out', str(out), '--mods', str(self.d / 'mods'),
                     '--patches', str(self.d / 'patches.txt'), '--patches-out', str(patched), '--status', str(status)]
         try:
             code = xp.main()
@@ -512,7 +512,7 @@ class Generator(unittest.TestCase):
         self.sha = hashlib.sha256(bytes(img[n.text[0]:n.text[0] + n.text[1]])).hexdigest()
 
     def table(self, site_line, extra=()):
-        text = '\n'.join(['set mod_x TOTK_MODPATCH_X 0 ordered',
+        text = '\n'.join(['set mod_x RFA_MODPATCH_X 0 ordered',
                           f'plugin mod_x plugin0 {self.sha} {(self.d / "plugin0.img").as_posix()}',
                           f'expect mod_x main {FN:x} aa0003f3 14000000', site_line, *extra]) + '\n'
         (self.d / 'p.txt').write_text(text)
@@ -583,7 +583,7 @@ class Generator(unittest.TestCase):
                                           {}, [], None, None))
 
     def test_no_plugin_lines_no_plugin_header(self):
-        (self.d / 'q.txt').write_text('set fps60 TOTK_FPS60 0\n')
+        (self.d / 'q.txt').write_text('set fps60 RFA_FPS60 0\n')
         self.assertNotIn('PLUGIN', patches.header_text(patches.load(self.d / 'q.txt', self.mods), 'MARK'))
 
 

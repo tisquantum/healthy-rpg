@@ -17,7 +17,7 @@ void vk_dlaa_init(void);
 int vk_dlaa_available(void);
 // 1 when the per-object motion runs (DLSS's and FSR 3.1's half after vk_dlaa_init, frame generation's live): DLSS
 // with NGX up (vk_dlaa_available), FSR 3.1 picked as the scene upscaler, or frame generation following the scene with
-// its objects (vk_fg_objects_on: TOTK_FG_OBJECTS, default 1).
+// its objects (vk_fg_objects_on: RFA_FG_OBJECTS, default 1).
 int vk_objmv_wanted(void);
 int vk_fg_objects_on(void);
 // vk_exec.c vk_exec_pass_begin, once the pass's targets are resolved and before its barrier: arms the frame on the
@@ -42,7 +42,7 @@ void vk_dlaa_sub_end(VkExec *ex);
 void vk_dlaa_draw(VkExec *ex);
 void vk_dlaa_scan_draw(const VkExec *ex);   // a chunked replay's scan, at each draw: the camera note of vk_dlaa_draw
 void vk_dlaa_viewport(VkExec *ex, VkViewport *v);
-// vk_mvsurvey.c (TOTK_MV_SURVEY): notes the uniform blocks of each scene draw, beside vk_dlaa_draw; each present
+// vk_mvsurvey.c (RFA_MV_SURVEY): notes the uniform blocks of each scene draw, beside vk_dlaa_draw; each present
 // compares them with the previous frames' and logs a summary now and then.
 void vk_mvsurvey_draw(VkExec *ex);
 void vk_mvsurvey_frame(void);
@@ -57,13 +57,13 @@ int vk_dlaa_prev_camera(VkDescriptorBufferInfo *out, float jitter[2]);
 // nvn_api_core.c ov_memcpy, after a 64-byte copy on the game's thread: the camera jitter of 1.4.3 (vk_dlaa.c).
 void vk_dlaa_camera_copied(uint64_t lr, uint64_t dst, uint64_t off);
 void vk_dlaa_game_present(void);   // vk_backend.c, each of the game's presents, on its thread
-// vk_mvcheck.c (TOTK_MV_CHECK, test): mv_pass hands it the motion image after the camera pass and, after the object
+// vk_mvcheck.c (RFA_MV_CHECK, test): mv_pass hands it the motion image after the camera pass and, after the object
 // pass, the motion image again and the scene light target it ran on; it measures how well the vectors fit the picture.
 void vk_mvcheck_camera(VkCommandBuffer cb, VkImage mv, uint32_t w, uint32_t h, float jx, float jy);
 void vk_mvcheck_final(VkCommandBuffer cb, uint64_t fence, VkImage mv, VkImage cimg, VkFormat cfmt, uint32_t level,
                       uint32_t layer, uint32_t w, uint32_t h, float jx, float jy);
 const char *vk_mvobj_frame_masks(void);   // vk_exec_draw.c: the last motion list, per position and changed banks
 void vk_mvcheck_output(VkCommandBuffer cb, VkImage out, uint32_t ow, uint32_t oh);   // after DLSS on a check frame
-// vk_exec_draw.c, once a draw's fragment shader is known: 1 skips the draw (the game's FXAA while TOTK_FXAA is 0, its
+// vk_exec_draw.c, once a draw's fragment shader is known: 1 skips the draw (the game's FXAA while RFA_FXAA is 0, its
 // scaling draw when DLSS wrote the scaled picture).
 int vk_dlaa_skip_draw(VkExec *ex, const GfxShader *fs);

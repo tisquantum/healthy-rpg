@@ -25,20 +25,20 @@
 #include "gameplay_tweaks.h"
 
 #define SYM_INIT_START "_ZN2nn4init5StartEmmPFvvES2_S2_"
-// main: return addresses of nnMain's SetFocusHandlingMode call (1.1.0 and 1.2.1 from this port's analysis of main;
-// 1.4.3 from MacNativeGames' scripts/verify_boot.py) and of the first nvnBootstrapLoader call, per game version.
-#define CHECKPOINT_RET (RT_V143 ? 0xbdb48cull : RT_V110 ? 0xeb8c14ull : 0xe7a954ull)
-#define NVN_RET (RT_V143 ? 0xbe0360ull : RT_V110 ? 0xebcdecull : 0xe7eb2cull)
+// SDK 9.3 (Ring Fit Adventure): nn::init::Start(handle, arguments, loader_ready, module_inits) with no finalizer
+// callback. Its sdk calls nnosInitialize, loader_ready, nninitInitializeSdkModule, nninitStartup, module_inits, nnMain,
+// nninitFinalizeSdkModule, nnosQuickExit in that order, the first two callbacks of SYM_INIT_START at the same places.
+#define SYM_INIT_START_2CB "_ZN2nn4init5StartEmmPFvvES2_"
+// The two checkpoints of --boot are nnMain's SetFocusHandlingMode call and the first nvnBootstrapLoader call. Their
+// return addresses in main are logged rather than checked: no reference run of this game establishes them, and what
+// --boot proves is the order (constructors done, then focus handling, then the first NVN call).
 #define CTOR_DONE 2                      // a module's constructor flag after its DT_INIT ran the init_array
 #define CTOR_WAITING 1                   // after a DT_INIT that musl deferred (sdk's, called before main's)
 
-// The init_array sizes (1.1.0 and 1.2.1: counted in the modules; 1.4.3: DT_INIT_ARRAYSZ); MacNativeGames' boot check
-// expects the same. The three tables carry the same rows, so cb_module_inits walks them by the size of one.
+// The init_array sizes (DT_INIT_ARRAYSZ) of Ring Fit Adventure 1.2.0: a module with another count is another build
+// of the game, which the patch table and the host overrides do not fit.
 typedef struct { const char *name; uint64_t entries; } InitCount;
-static const InitCount inits_110[] = {{"main", 10668}, {"subsdk0", 45}, {"sdk", 116}};
-static const InitCount inits_121[] = {{"main", 10673}, {"subsdk0", 45}, {"sdk", 116}};
-static const InitCount inits_143[] = {{"main", 10717}, {"subsdk0", 45}, {"sdk", 83}};
-#define expected_inits (RT_V143 ? inits_143 : RT_V110 ? inits_110 : inits_121)
+static const InitCount expected_inits[] = {{"main", 2199}, {"subsdk0", 44}, {"sdk", 109}};
 
 static volatile int32_t inits_done, checkpoint_seen;
 static int sdk_first;   // a mod plugin ran: sdk's DT_INIT came first (cb_module_inits)
@@ -87,7 +87,7 @@ static void cb_module_inits(Cpu *c) {
     // during it on 1.4.3): sdk's flag stays 1 and its DT_INIT is not called again (a second call would protect its
     // locked RELRO again, and the SDK aborts).
     sdk_first = plugins_start(c, module_named("sdk"));
-    for (unsigned k = 0; k < sizeof inits_121 / sizeof *inits_121; k++) {
+    for (unsigned k = 0; k < sizeof expected_inits / sizeof *expected_inits; k++) {
         const RtLoaded *m = module_named(expected_inits[k].name);
         uint64_t entries = m->init_array_size / 8;
         if (!m->init) rt_fatal("boot: %s has no DT_INIT", m->name);
@@ -102,7 +102,7 @@ static void cb_module_inits(Cpu *c) {
             rt_fatal("boot: %s DT_INIT left its constructor flag at %u, not %d", m->name, state,
                      deferred ? CTOR_WAITING : CTOR_DONE);
         if (entries != expected_inits[k].entries)
-            rt_fatal("boot: %s has %llu init_array entries, this game version has %llu", m->name, (unsigned long long)entries,
+            rt_fatal("boot: %s has %llu init_array entries, Ring Fit Adventure 1.2.0 has %llu", m->name, (unsigned long long)entries,
                      (unsigned long long)expected_inits[k].entries);
     }
     plat_xchg32(&inits_done, 1);
@@ -129,9 +129,6 @@ void rt_boot_event(const char *what, Cpu *c, const char *detail) {
     uint64_t ret = c->x[30];
     caller(c, at, sizeof at);
     if (!strcmp(what, "checkpoint")) {
-        if (ret != main_mod->base + CHECKPOINT_RET)
-            rt_fatal("boot: checkpoint %s reached from %s, expected main+%#llx", detail, at,
-                     (unsigned long long)CHECKPOINT_RET);
         if (!plat_cas32(&inits_done, 0, 0)) rt_fatal("boot: checkpoint %s before DT_INIT", detail);
         for (int i = 0; i < ldr_count(); i++)   // a plugin's init does not run at play time (plugin_init.c)
             if (!ldr_module(i)->plugin && ctor_state(ldr_module(i)) != CTOR_DONE &&
@@ -143,9 +140,6 @@ void rt_boot_event(const char *what, Cpu *c, const char *detail) {
         return;
     }
     if (!strcmp(what, "nvn")) {
-        if (ret != main_mod->base + NVN_RET)
-            rt_fatal("boot: first NVN call %s(\"%s\") from %s, expected main+%#llx", "nvnBootstrapLoader", detail, at,
-                     (unsigned long long)NVN_RET);
         if (!plat_cas32(&checkpoint_seen, 0, 0))
             rt_fatal("boot: first NVN call before the SetFocusHandlingMode checkpoint");
         rt_logf("boot: first NVN call nvnBootstrapLoader(\"%s\") from main+%#llx\n", detail,
@@ -162,7 +156,7 @@ void rt_boot_event(const char *what, Cpu *c, const char *detail) {
 
 // ---- --seconds S
 // A PNG with stored (uncompressed) deflate blocks: no compression library, and the shot is only read by tools.
-// rt_write_png (declared in vk.h) is shared with the TOTK_DUMP frame dump (vk_dump.c).
+// rt_write_png (declared in vk.h) is shared with the RFA_DUMP frame dump (vk_dump.c).
 static uint32_t crc32_update(uint32_t crc, const uint8_t *p, size_t n) {
     static uint32_t table[256];
     if (!table[1])
@@ -247,9 +241,9 @@ static void save_shot(const tex_t *t, const char *path) {
     rt_logf("boot: shot %s (%ux%u)\n", path, w, h);
 }
 
-// TOTK_SHOTS=lo-hi:step [TOTK_SHOTS_DIR=dir]: every step-th present in [lo, hi] saved as <dir>/f<n>.png (n the
-// present), box-filtered to 480x270; TOTK_SHOTS=w<lo>-<hi>:<step> takes them by world-clock seconds instead, the first
-// present at or after each step (full size with TOTK_SHOTS_FULL=1), for finding short glitches. Pipeline builds stay asynchronous, so the
+// RFA_SHOTS=lo-hi:step [RFA_SHOTS_DIR=dir]: every step-th present in [lo, hi] saved as <dir>/f<n>.png (n the
+// present), box-filtered to 480x270; RFA_SHOTS=w<lo>-<hi>:<step> takes them by world-clock seconds instead, the first
+// present at or after each step (full size with RFA_SHOTS_FULL=1), for finding short glitches. Pipeline builds stay asynchronous, so the
 // pictures show what a player sees.
 static void series_shot(const tex_t *t, uint64_t n) {
     static int parsed;
@@ -257,14 +251,14 @@ static void series_shot(const tex_t *t, uint64_t n) {
     static const char *dir;
     static int full, world;
     if (!parsed) {
-        full = cfg_get("TOTK_SHOTS_FULL") != NULL;
-        const char *e = cfg_get("TOTK_SHOTS");
+        full = cfg_get("RFA_SHOTS_FULL") != NULL;
+        const char *e = cfg_get("RFA_SHOTS");
         double wl, wh, ws;
         if (e && e[0] == 'w' && sscanf(e + 1, "%lf-%lf:%lf", &wl, &wh, &ws) == 3 && ws > 0)   // world-clock seconds
             world = 1, lo = (unsigned long long)(wl * 1e6), hi = (unsigned long long)(wh * 1e6),
             step = (unsigned long long)(ws * 1e6), next = lo;
         else if (!e || sscanf(e, "%llu-%llu:%llu", &lo, &hi, &step) != 3 || !step) hi = 0;
-        dir = cfg_get("TOTK_SHOTS_DIR") ? cfg_get("TOTK_SHOTS_DIR") : ".";
+        dir = cfg_get("RFA_SHOTS_DIR") ? cfg_get("RFA_SHOTS_DIR") : ".";
         if (hi) plat_file_mkdir_p(dir);
         parsed = 1;
     }
@@ -280,7 +274,7 @@ static void series_shot(const tex_t *t, uint64_t n) {
     if (!bgra && fmt != NVN_FORMAT_RGBA8 && fmt != NVN_FORMAT_RGBA8_SRGB) return;
     uint32_t w = t->d.width, h = t->d.height, ow = full ? w : 480, oh = full ? h : 270;
     uint8_t *px = malloc(4ull * w * h), *out = malloc(4ull * ow * oh);
-    if (!px || !out) rt_fatal("boot: out of memory for a TOTK_SHOTS frame");
+    if (!px || !out) rt_fatal("boot: out of memory for a RFA_SHOTS frame");
     view_t view;
     memset(&view, 0, sizeof view);
     NVNcopyRegion r = {.width = (int)w, .height = (int)h, .depth = 1};
@@ -338,18 +332,24 @@ static uint64_t cb_addr[3];
 static void guest_main(Cpu *c) {
     uint32_t handle = kern_main_thread(&c);
     uint64_t start = ldr_symbol(SYM_INIT_START);
-    if (!start) rt_fatal("boot: %s is not exported", SYM_INIT_START);
+    int callbacks = 3;
+    if (!start && (start = ldr_symbol(SYM_INIT_START_2CB))) callbacks = 2;
+    if (!start) rt_fatal("boot: neither %s nor %s is exported", SYM_INIT_START, SYM_INIT_START_2CB);
     char d[128];
-    rt_log("boot: ENTER nn::init::Start at %s, main thread %#x", ldr_describe(start, d, sizeof d), handle);
-    // nn::init::Start(main thread handle, arguments region, loader_ready, module_inits, module_finis)
-    rt_call(c, start, 5, (uint64_t)handle, (uint64_t)0, cb_addr[0], cb_addr[1], cb_addr[2]);
+    rt_log("boot: ENTER nn::init::Start at %s, main thread %#x, %d callbacks", ldr_describe(start, d, sizeof d), handle,
+           callbacks);
+    // nn::init::Start(main thread handle, arguments region, loader_ready, module_inits[, module_finis])
+    if (callbacks == 3)
+        rt_call(c, start, 5, (uint64_t)handle, (uint64_t)0, cb_addr[0], cb_addr[1], cb_addr[2]);
+    else
+        rt_call(c, start, 4, (uint64_t)handle, (uint64_t)0, cb_addr[0], cb_addr[1]);
     rt_fatal("boot: nn::init::Start returned");
 }
 
 static void prewarm_main(void *arg) {
     (void)arg;
     vk_pipeline_prewarm();
-    const char *prep = cfg_get("TOTK_TEST_PREPARE_SHADERS");   // Task 2.3 test hook; Task 2.6 builds the preparation
+    const char *prep = cfg_get("RFA_TEST_PREPARE_SHADERS");   // Task 2.3 test hook; Task 2.6 builds the preparation
     if (prep && !strcmp(prep, "1")) {
         int cpus = (int)plat_cpu_usable();
         gfx_shader_prepare_recorded(cpus, cpus / 2 > 16 ? 16 : cpus / 2 < 1 ? 1 : cpus / 2);

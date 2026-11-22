@@ -4,7 +4,7 @@ The tests were written to be run one at a time (each header says how). This keep
 things it lacked: one entry point, and a report that separates a failure from a test that could not run here.
 
     python tests/run_all.py                 # the ones that need no game files: fast, safe in a loop
-    python tests/run_all.py --all           # also the ones that read game files or a built totk.exe
+    python tests/run_all.py --all           # also the ones that read game files or a built ringfit.exe
     python tests/run_all.py --only ncz_test,spin_waits_test
     python tests/run_all.py --list
 
@@ -69,7 +69,7 @@ TESTS = {
     'jumptables_check':         ('.venv', 'exefs', ['--exefs', '<exefs>'],
                                  'replays the modules through Unicorn; needs an unpacked exefs'),
     'mods_romfs_check':         ('.venv', 'exe+romfs', ['--exe', '<exe>', '--version', 'v143', '--romfs', '<romfs>'],
-                                 'runs the built totk.exe against a mod layout, on the extracted romfs'),
+                                 'runs the built ringfit.exe against a mod layout, on the extracted romfs'),
     'installer_e2e':            ('.venv-py314', 'embed', [],
                                  'the release launcher runs installer on the embeddable Python'),
     'installer_gui_test':       ('.venv-py314', 'gui', [],
@@ -100,10 +100,10 @@ def find_exefs():
 
 
 def find_exe():
-    """A built totk.exe: the plain v143 tree, else the newest variant (v143-heropath, ...)."""
-    if (ROOT / 'build' / 'v143' / 'totk.exe').exists():
-        return ROOT / 'build' / 'v143' / 'totk.exe'
-    builds = sorted(ROOT.glob('build/v143-*/totk.exe'),
+    """A built ringfit.exe: the plain v143 tree, else the newest variant (v143-heropath, ...)."""
+    if (ROOT / 'build' / 'v143' / 'ringfit.exe').exists():
+        return ROOT / 'build' / 'v143' / 'ringfit.exe'
+    builds = sorted(ROOT.glob('build/v143-*/ringfit.exe'),
                     key=lambda p: p.stat().st_mtime, reverse=True)
     return builds[0] if builds else None
 
@@ -153,7 +153,7 @@ def resolve(needs):
             else: vals['<exefs>'] = str(p)
         elif need == 'exe':
             p = find_exe()
-            if p is None: missing.append('no built build/v143/totk.exe')
+            if p is None: missing.append('no built build/v143/ringfit.exe')
             else: vals['<exe>'] = str(p)
         elif need == 'romfs':
             p = find_romfs()

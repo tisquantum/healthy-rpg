@@ -1,5 +1,5 @@
 """installer/ bookkeeping with fake steps: fresh install, resume after a failure or cancel, transient steps, update
-with a newer release, totk.ini and the event stream. No game files, no tools; stdlib only.
+with a newer release, ringfit.ini and the event stream. No game files, no tools; stdlib only.
 
 Run: python tests/installer_test.py
 """
@@ -421,7 +421,7 @@ class LiftRunTest(unittest.TestCase):
         return plugin
 
     def test_plugin_stage(self):
-        # the lift with the plugin, a totk.exe of it, the service run, then the lift with its hook sites
+        # the lift with the plugin, a ringfit.exe of it, the service run, then the lift with its hook sites
         plugin = self.plugin_setup('plugin')
         steps.Lift().run(self.ctx)
         self.assertEqual([c[0] for c in self.calls], ['exefs_patches.py', 'gen.py', 'build_game.py',
@@ -431,7 +431,7 @@ class LiftRunTest(unittest.TestCase):
         self.assertEqual(last[last.index('--plugins') + 1], str(plugin))
         self.assertEqual(last[last.index('--patches') + 1], str(self.ctx.temp / 'patches-plugins.txt'))
         self.assertTrue(steps.plugins_status(self.ctx).is_file())
-        # the service run's totk.exe finds its DLLs beside it
+        # the service run's ringfit.exe finds its DLLs beside it
         self.assertTrue((self.ctx.temp / 'build' / 'SDL3.dll').is_file())
 
     def test_refused_plugin_is_not_lifted(self):
@@ -479,10 +479,10 @@ class CompileKeyTest(unittest.TestCase):
 
 
 class CompileLockedTest(unittest.TestCase):
-    """Compile.run when the linker cannot write its totk.exe: another program holds the file (a game started from the
+    """Compile.run when the linker cannot write its ringfit.exe: another program holds the file (a game started from the
     temp build folder, an antivirus that quarantined it), which gets its own message instead of the plain failure."""
 
-    LLD = ("ld.lld: error: failed to write output 'temp/totk-1/build/totk.exe': Permission denied\n"
+    LLD = ("ld.lld: error: failed to write output 'temp/ringfit-1/build/ringfit.exe': Permission denied\n"
            "clang-23: error: unable to remove file: Permission denied\n")
 
     def setUp(self):
@@ -513,7 +513,7 @@ class CompileLockedTest(unittest.TestCase):
         with self.assertRaises(steps.InstallError) as e:
             steps.Compile().run(self.ctx)
         self.assertEqual(e.exception.id, 'compile.exe_locked')
-        self.assertTrue(e.exception.params['path'].endswith('totk' + steps.EXE))
+        self.assertTrue(e.exception.params['path'].endswith('ringfit' + steps.EXE))
 
     def test_other_failure(self):
         self.log_text = 'runtime/x.c:1:1: error: expected expression\n'
@@ -562,7 +562,7 @@ class IniTest(unittest.TestCase):
     def test_write_keeps_user_lines(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
-            example = d / 'totk.ini.example'
+            example = d / 'ringfit.ini.example'
             example.write_text(self.EXAMPLE)
             path = ini.write(d / '', 'en-GB', example)
             self.assertEqual(ini.get_language(path.read_text()), 'en-GB')
@@ -590,7 +590,7 @@ class CleanupTest(unittest.TestCase):
         self.expected = {'romfs': {'size': len(image), 'sha256': digest}}
         self.ctx = SimpleNamespace(reporter=Reporter(out=io.StringIO(), log_path=base / 'x.log'), dest=self.dest,
                                    temp=temp, lang='en-US', state={},
-                                   layout=SimpleNamespace(ini_example=ROOT / 'totk.ini.example', dev=False,
+                                   layout=SimpleNamespace(ini_example=ROOT / 'ringfit.ini.example', dev=False,
                                                           python=base / 'python' / 'python.exe', root=base / 'release'))
         self.saved = steps.expected_update
         steps.expected_update = lambda ctx: self.expected
@@ -888,7 +888,7 @@ class ShapesTest(unittest.TestCase):
 
     def test_playstation_shapes_replace_every_older_shaped_folder(self):
         screens.displays = lambda: [(2560, 1080)]
-        (self.dest / 'totk.ini').write_text('pad_layout = auto\nprompts = playstation\n')
+        (self.dest / 'ringfit.ini').write_text('pad_layout = auto\nprompts = playstation\n')
         for old in ('romfs-patches-playstation-1280x800', 'romfs-patches-playstation-xbox-3440x1440-hud21x9',
                     'romfs-patches-xbox-label-2560x1080', 'romfs-patches-playstation-xbox'):
             (self.dest / old).mkdir()
@@ -901,14 +901,14 @@ class ShapesTest(unittest.TestCase):
         self.assertEqual(self.calls[-1][self.calls[-1].index('--prompts') + 1], 'playstation-xbox')
 
     def test_wanted_from_displays_and_ini(self):
-        (self.dest / 'totk.ini').write_text('[display]\noutput_res = 3000x2000\n[input]\nprompts = pc\n')
+        (self.dest / 'ringfit.ini').write_text('[display]\noutput_res = 3000x2000\n[input]\nprompts = pc\n')
         self.assertEqual(screens.wanted(self.dest, [(3440, 1440), (1920, 1080), (800, 1280)]),
                          (['2560x1080', '3440x1440', '1280x800', '1920x1280'], 'pc'))
         self.assertEqual(screens.wanted(self.dest / 'none', [(2560, 1440)]), ([], None))
 
     def test_run_writes_only_the_wanted_folders(self):
         screens.displays = lambda: [(2560, 1080)]
-        (self.dest / 'totk.ini').write_text('pad_layout = nintendo\nprompts = xbox\n')
+        (self.dest / 'ringfit.ini').write_text('pad_layout = nintendo\nprompts = xbox\n')
         for old in ('romfs-patches-3440x1440', 'romfs-patches-pc-1280x800', 'romfs-patches-xbox'):
             (self.dest / old).mkdir()
         (self.dest / 'romfs-patches-xbox' / 'manifest.tsv').write_text('#\n')
@@ -923,7 +923,7 @@ class ShapesTest(unittest.TestCase):
 
     def test_pc_prompts_shapes_follow_the_bindings(self):
         screens.displays = lambda: [(3440, 1440)]
-        (self.dest / 'totk.ini').write_text('[input]\nprompts = pc\nbind_attack = key:f\n')
+        (self.dest / 'ringfit.ini').write_text('[input]\nprompts = pc\nbind_attack = key:f\n')
         (self.dest / 'romfs-patches-pc').mkdir()
         (self.dest / 'romfs-patches-pc' / 'manifest.tsv').write_text('#\n')
         step = steps.Shapes()
@@ -936,12 +936,12 @@ class ShapesTest(unittest.TestCase):
         self.assertEqual(record['folders'], ['romfs-patches-2560x1080', 'romfs-patches-pc-2560x1080',
                                              'romfs-patches-3440x1440', 'romfs-patches-pc-3440x1440'])
         self.assertEqual(self.calls[1][-4:], ['--reuse', str(self.dest / 'romfs-patches-pc'), '--binds',
-                                              str(self.dest / 'totk.ini')])
+                                              str(self.dest / 'ringfit.ini')])
         self.assertNotIn('--binds', self.calls[0])
 
     def test_selected_hud_only_for_needed_canonical_shapes(self):
         screens.displays = lambda: [(5120, 1440), (3840, 1080), (2560, 1600)]
-        (self.dest / 'totk.ini').write_text('output_res = 5120x2160\nhud_width = 21:9\n')
+        (self.dest / 'ringfit.ini').write_text('output_res = 5120x2160\nhud_width = 21:9\n')
         step = steps.Shapes()
         record = step.run(self.ctx)
         self.assertEqual(record['folders'], ['romfs-patches-2560x1080', 'romfs-patches-2560x1080-hud21x9',
@@ -957,14 +957,14 @@ class ShapesTest(unittest.TestCase):
 
     def test_hud_key_and_cleanup_follow_selection(self):
         screens.displays = lambda: [(2560, 1080)]
-        ini = self.dest / 'totk.ini'
+        ini = self.dest / 'ringfit.ini'
         ini.write_text('hud_width = full\n')
         step = steps.Shapes()
         full_key = step.key(self.ctx)
         for name in ('romfs-patches-3840x1080-hud21x9', 'romfs-patches-pc-2560x1080-hud16x9',
                      'romfs-patches-player-custom'):
             (self.dest / name).mkdir()
-        ini.write_text('TOTK_HUD_WIDTH = 16:9\n')
+        ini.write_text('RFA_HUD_WIDTH = 16:9\n')
         self.assertNotEqual(step.key(self.ctx), full_key)
         record = step.run(self.ctx)
         self.assertEqual(record['folders'], ['romfs-patches-2560x1080', 'romfs-patches-2560x1080-hud16x9'])
@@ -985,18 +985,18 @@ class ShapesTest(unittest.TestCase):
         sizes, style = step.wanted(self.ctx)
         old = steps.fingerprint('shapes-2', 'p', '', style or 'nintendo', *sizes)
         self.assertEqual(step.key(self.ctx), old)
-        (self.dest / 'totk.ini').write_text('hud_width = full\n')
+        (self.dest / 'ringfit.ini').write_text('hud_width = full\n')
         self.assertEqual(step.key(self.ctx), old)
         # a cap no shape here is wider than writes nothing either
         screens.displays = lambda: [(2560, 1600)]
         del self.ctx.shapes_wanted
-        (self.dest / 'totk.ini').write_text('hud_width = 16:9\n')
+        (self.dest / 'ringfit.ini').write_text('hud_width = 16:9\n')
         sizes, style = step.wanted(self.ctx)
         self.assertEqual(step.key(self.ctx), steps.fingerprint('shapes-2', 'p', '', style or 'nintendo', *sizes))
 
     def test_capped_pc_prompts_reuse_bindings(self):
         screens.displays = lambda: [(3840, 1080)]
-        (self.dest / 'totk.ini').write_text('prompts = pc\nhud_width = 16:9\nbind_attack = key:f\n')
+        (self.dest / 'ringfit.ini').write_text('prompts = pc\nhud_width = 16:9\nbind_attack = key:f\n')
         (self.dest / 'romfs-patches-pc').mkdir()
         (self.dest / 'romfs-patches-pc' / 'manifest.tsv').write_text('#\n')
         record = steps.Shapes().run(self.ctx)
@@ -1004,7 +1004,7 @@ class ShapesTest(unittest.TestCase):
                                              'romfs-patches-3840x1080-hud16x9',
                                              'romfs-patches-pc-3840x1080-hud16x9'])
         self.assertEqual(self.calls[-1][-6:], ['--hud', '16:9', '--reuse', str(self.dest / 'romfs-patches-pc'),
-                                               '--binds', str(self.dest / 'totk.ini')])
+                                               '--binds', str(self.dest / 'ringfit.ini')])
         self.assertNotIn('--binds', self.calls[-2])
 
     def test_hud_caps_ignore_equal_narrow_and_invalid_choices(self):
@@ -1015,12 +1015,12 @@ class ShapesTest(unittest.TestCase):
         self.assertIsNone(steps.shape_hud('1280x800', '16:9'))
         self.assertIsNone(steps.shape_hud('3840x1080', 'full'))
         self.assertEqual(steps.shape_hud('3440x1440', '16:9'), '16:9')
-        (self.dest / 'totk.ini').write_text('hud_width = invalid\n')
+        (self.dest / 'ringfit.ini').write_text('hud_width = invalid\n')
         self.assertEqual(steps.hud_width(self.dest), 'full')
 
     def test_failed_capped_prompts_are_retried(self):
         screens.displays = lambda: [(3840, 1080)]
-        (self.dest / 'totk.ini').write_text('prompts = pc\nhud_width = 16:9\n')
+        (self.dest / 'ringfit.ini').write_text('prompts = pc\nhud_width = 16:9\n')
         (self.dest / 'romfs-patches-pc').mkdir()
         (self.dest / 'romfs-patches-pc/manifest.tsv').write_text('#\n')
         successful = steps.run_tool
@@ -1042,11 +1042,11 @@ class ShapesTest(unittest.TestCase):
         self.assertIn('romfs-patches-pc-3840x1080-hud16x9', record['folders'])
 
     def test_pc_prompts_writes_only_the_16_9_folder(self):
-        (self.dest / 'totk.ini').write_text('[input]\nbind_attack = key:f\n')
+        (self.dest / 'ringfit.ini').write_text('[input]\nbind_attack = key:f\n')
         self.assertEqual(steps.PcPrompts().run(self.ctx), {})
         self.assertEqual([p.name for p in self.dest.iterdir() if p.is_dir()], ['romfs-patches-pc'])
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][-2:], ['--binds', str(self.dest / 'totk.ini')])
+        self.assertEqual(self.calls[0][-2:], ['--binds', str(self.dest / 'ringfit.ini')])
 
 
 class FontsTest(unittest.TestCase):

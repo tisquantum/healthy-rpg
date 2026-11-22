@@ -213,7 +213,7 @@ static void art_cursor(SDL_Window *w) {
     unsigned v = cfg_version();
     if (v == seen && shown >= 0) return;
     seen = v;
-    int want = cfg_bool("TOTK_POINTER_IMAGE");
+    int want = cfg_bool("RFA_POINTER_IMAGE");
     if (want == shown) return;
     if (want && !art && !failed) {
         float scale = SDL_GetWindowDisplayScale(w);

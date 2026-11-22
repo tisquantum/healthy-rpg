@@ -39,7 +39,7 @@ the module's bytes and base, and its per-function state is reset for each functi
 with the SHA-256, size and mtime of the file it wrote and the results the manifest and folded.txt need, under a
 digest of the entry. A chunk whose entry is intact, whose key matches and whose file still has that size, mtime and
 hash is reused as it is; any other chunk is lifted. So a rebuild after a change to one cheat lifts only the chunks
-holding its sites. --no-cache, or TOTK_LIFT_CACHE=0 in the environment, lifts every chunk.
+holding its sites. --no-cache, or RFA_LIFT_CACHE=0 in the environment, lifts every chunk.
 """
 import argparse
 import bisect
@@ -704,7 +704,7 @@ def _emit_chunk(task):
     name, number, path, fns, key = task
     t0 = time.perf_counter()
     # Test hook: a pool wider than this raises the MemoryError a busy machine does, so the retry can be exercised.
-    limit = os.environ.get('TOTK_LIFT_TEST_OOM_ABOVE')
+    limit = os.environ.get('RFA_LIFT_TEST_OOM_ABOVE')
     if limit and _W['jobs'] > int(limit) and number % 2 == 1:
         raise MemoryError
     e = _emitter(name)
@@ -901,14 +901,14 @@ def pick_jobs(requested):
     """Worker count and the reason for it: --jobs if given, else the CPU count capped by the free memory."""
     if requested:
         return requested, '--jobs'
-    env = os.environ.get('TOTK_LIFT_JOBS', '').strip()
+    env = os.environ.get('RFA_LIFT_JOBS', '').strip()
     if env:
         try:
             if int(env) >= 1:
-                return int(env), 'TOTK_LIFT_JOBS'
+                return int(env), 'RFA_LIFT_JOBS'
         except ValueError:
             pass
-        print(f'ignoring TOTK_LIFT_JOBS={env!r}: not a positive integer', file=sys.stderr, flush=True)
+        print(f'ignoring RFA_LIFT_JOBS={env!r}: not a positive integer', file=sys.stderr, flush=True)
     cpus = os.cpu_count() or 4
     free = hostmem.available_ram()
     if free is None:
@@ -948,11 +948,11 @@ def main():
                          '(recomp/patches.py `hook`): a whole-game function-entry profile')
     ap.add_argument('--no-cache', action='store_true',
                     help=f'lift every chunk, also those whose inputs match <mod>/{CACHE_FILE} (it is written anew); '
-                         'so does the environment variable TOTK_LIFT_CACHE=0')
+                         'so does the environment variable RFA_LIFT_CACHE=0')
     args = ap.parse_args()
-    # The installer's lift step passes no --no-cache; the environment reaches it, as TOTK_LIFT_JOBS does (pick_jobs)
+    # The installer's lift step passes no --no-cache; the environment reaches it, as RFA_LIFT_JOBS does (pick_jobs)
     no_cache = ('--no-cache' if args.no_cache else
-                'TOTK_LIFT_CACHE=0' if os.environ.get('TOTK_LIFT_CACHE', '').strip() == '0' else None)
+                'RFA_LIFT_CACHE=0' if os.environ.get('RFA_LIFT_CACHE', '').strip() == '0' else None)
     opts = {'reg_locals': args.reg_locals, 'callee_saved': not args.no_callee_saved_trust, 'v_locals': args.v_locals,
             'v_trust': args.v_trust, 'fn_enter_all': args.fn_enter_all}
     gen_key = generator_key(opts)

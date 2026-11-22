@@ -1,6 +1,6 @@
 // Sound categories for the music / effects / voice volume settings (audio_cat.c).
-#ifndef TOTK_AUDIO_CAT_H
-#define TOTK_AUDIO_CAT_H
+#ifndef RFA_AUDIO_CAT_H
+#define RFA_AUDIO_CAT_H
 #include <stddef.h>
 #include <stdint.h>
 #ifdef __cplusplus

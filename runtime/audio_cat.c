@@ -57,8 +57,8 @@ int audio_cat_active(void) {
     static _Atomic int on;
     unsigned ver = cfg_version();
     if (atomic_load_explicit(&seen, memory_order_acquire) != ver) {
-        int a = cfg_double("TOTK_VOLUME_MUSIC") < 100 || cfg_double("TOTK_VOLUME_SFX") < 100 ||
-                cfg_double("TOTK_VOLUME_VOICE") < 100;
+        int a = cfg_double("RFA_VOLUME_MUSIC") < 100 || cfg_double("RFA_VOLUME_SFX") < 100 ||
+                cfg_double("RFA_VOLUME_VOICE") < 100;
         atomic_store_explicit(&on, a, memory_order_relaxed);
         atomic_store_explicit(&seen, ver, memory_order_release);
     }

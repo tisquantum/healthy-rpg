@@ -6,10 +6,10 @@
 // Per 5 ms frame the render thread (audren.c, renderer lock held) decodes every started voice (PCM8/16/24/32, float,
 // DSP-ADPCM) along the sample path the voice clock consumes, resamples it linearly, runs the voice biquads, scales it
 // into its destination mix, folds the submixes, runs the mix effects and writes the device sink's mix (stereo, or 5.1
-// with TOTK_AUDIO_CHANNELS, output_channels) into a single-producer single-consumer ring. The SDL audio thread drains
+// with RFA_AUDIO_CHANNELS, output_channels) into a single-producer single-consumer ring. The SDL audio thread drains
 // that ring without taking any lock: an empty ring
-// plays silence and never blocks the render thread or the guest. TOTK_AUDIO=none (or TOTK_AUDIO_OFF) mixes without a
-// device; TOTK_AUDIO_PREFILL_MS (0..500, default 20, 60 on Linux) is the queued audio the output waits for after start or underrun.
+// plays silence and never blocks the render thread or the guest. RFA_AUDIO=none (or RFA_AUDIO_OFF) mixes without a
+// device; RFA_AUDIO_PREFILL_MS (0..500, default 20, 60 on Linux) is the queued audio the output waits for after start or underrun.
 // The device's clock paces the render thread, as the audio hardware paces the Switch's DSP (audio_mixer_pace_ns): a
 // frame is rendered when the ring holds less than the output target, max(prefill, two device periods), so the queue and
 // the delay from the game to the speakers stay there and the host and device clocks cannot drift apart. LASRecomp and
@@ -75,7 +75,7 @@ typedef struct Mixer {
 
 static _Atomic float device_volume = 1.0f;
 
-// TOTK_VOLUME: the player's volume in percent (0..100) on top of the game's own; a live setting (the
+// RFA_VOLUME: the player's volume in percent (0..100) on top of the game's own; a live setting (the
 // menu), parsed again when cfg_version changes. Render thread only.
 static float host_volume(void) {
     static float v = 1.0f;
@@ -83,15 +83,15 @@ static float host_volume(void) {
     unsigned ver = cfg_version();
     if (ver == seen) return v;
     seen = ver;
-    double pct = cfg_double("TOTK_VOLUME");
+    double pct = cfg_double("RFA_VOLUME");
     v = (float)((pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100);
     return v;
 }
 
-// TOTK_VOLUME_MUSIC / _SFX / _VOICE: per-category volumes in percent on top of TOTK_VOLUME, live like it. Render thread
+// RFA_VOLUME_MUSIC / _SFX / _VOICE: per-category volumes in percent on top of RFA_VOLUME, live like it. Render thread
 // only.
 static float category_volume(int cat) {
-    static const char *const names[4] = {NULL, "TOTK_VOLUME_MUSIC", "TOTK_VOLUME_SFX", "TOTK_VOLUME_VOICE"};
+    static const char *const names[4] = {NULL, "RFA_VOLUME_MUSIC", "RFA_VOLUME_SFX", "RFA_VOLUME_VOICE"};
     static float v[4] = {1, 1, 1, 1};
     static unsigned seen = ~0u;
     unsigned ver = cfg_version();
@@ -153,7 +153,7 @@ static void report_once(Mixer *m, unsigned bit, const char *msg, int value) {
 }
 
 // ---- output: SDL3 audio stream fed from the ring
-// How much audio the output waits for before it starts, and again after an underrun: TOTK_AUDIO_PREFILL_MS rounded up
+// How much audio the output waits for before it starts, and again after an underrun: RFA_AUDIO_PREFILL_MS rounded up
 // to whole 5 ms render blocks. Returns -1 for a value outside 0..500 ms.
 // The Linux default is higher: at 20 ms PipeWire's queue (max(prefill, two 1024-sample periods)) underran
 // thousands of times within minutes in busy scenes, and 60 ms removed the underruns.
@@ -170,7 +170,7 @@ static int prefill_blocks_for(const char *e) {
     return (int)ceil(ms / 5.0);
 }
 
-// TOTK_AUDIO_DEVICE: the playback device by the name SDL reports (SDL_GetAudioDeviceName), since SDL's device ids
+// RFA_AUDIO_DEVICE: the playback device by the name SDL reports (SDL_GetAudioDeviceName), since SDL's device ids
 // change between runs. Unset, empty or "default": the system default, which SDL follows when Windows changes it.
 static int device_is_default(const char *want) { return !want || !*want || !strcmp(want, "default"); }
 
@@ -191,7 +191,7 @@ static SDL_AudioDeviceID device_pick(const char *want, int *found) {
 }
 
 int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max) {
-    if (!SDL_WasInit(SDL_INIT_AUDIO)) return 0;   // TOTK_AUDIO=none or no output: nothing to pick
+    if (!SDL_WasInit(SDL_INIT_AUDIO)) return 0;   // RFA_AUDIO=none or no output: nothing to pick
     int n = 0, k = 0;
     SDL_AudioDeviceID *ids = SDL_GetAudioPlaybackDevices(&n);
     for (int i = 0; ids && i < n && k < max; i++) {
@@ -202,26 +202,26 @@ int audio_output_devices(char (*names)[AUDIO_DEVICE_NAME_MAX], int max) {
     return k;
 }
 
-// TOTK_AUDIO_CHANNELS: the output channels of this run, decided once. stereo gives 2; 5.1 gives 6 (FL FR C LFE RL RR,
-// the device sink's order and SDL's); auto gives 6 when the chosen playback device (TOTK_AUDIO_DEVICE at start, the
+// RFA_AUDIO_CHANNELS: the output channels of this run, decided once. stereo gives 2; 5.1 gives 6 (FL FR C LFE RL RR,
+// the device sink's order and SDL's); auto gives 6 when the chosen playback device (RFA_AUDIO_DEVICE at start, the
 // system default without one) has at least six channels (a 5.1
 // or 7.1 speaker setup in Windows; SDL places 5.1 on 7.1) and 2 otherwise. IAudioDevice reports the same count to the
-// game (GetActiveChannelCount), which picks its sink layout from it. TOTK_AUDIO=none: 2, without touching SDL.
+// game (GetActiveChannelCount), which picks its sink layout from it. RFA_AUDIO=none: 2, without touching SDL.
 static int output_channels(void) {
     static _Atomic int decided;
     int n = atomic_load(&decided);
     if (n) return n;
-    const char *want = cfg_value("TOTK_AUDIO_CHANNELS"), *mode = cfg_get("TOTK_AUDIO");
-    if ((mode && !strcmp(mode, "none")) || cfg_get("TOTK_AUDIO_OFF")) n = 2;
+    const char *want = cfg_value("RFA_AUDIO_CHANNELS"), *mode = cfg_get("RFA_AUDIO");
+    if ((mode && !strcmp(mode, "none")) || cfg_get("RFA_AUDIO_OFF")) n = 2;
     else if (!strcmp(want, "5.1")) n = 6;
     else if (!strcmp(want, "stereo")) n = 2;
     else {
         SDL_AudioSpec dev = {0};
         int found, ok = SDL_InitSubSystem(SDL_INIT_AUDIO);
-        SDL_AudioDeviceID id = ok ? device_pick(cfg_get("TOTK_AUDIO_DEVICE"), &found) : 0;
+        SDL_AudioDeviceID id = ok ? device_pick(cfg_get("RFA_AUDIO_DEVICE"), &found) : 0;
         n = ok && SDL_GetAudioDeviceFormat(id, &dev, NULL) && dev.channels >= 6 ? 6 : 2;
         const char *name = ok ? SDL_GetAudioDeviceName(id) : NULL;
-        rt_log("audio: TOTK_AUDIO_CHANNELS=auto: device '%s' has %d channels, output %s", name ? name : "?",
+        rt_log("audio: RFA_AUDIO_CHANNELS=auto: device '%s' has %d channels, output %s", name ? name : "?",
                dev.channels, n == 6 ? "5.1" : "stereo");
     }
     int expected = 0;
@@ -327,19 +327,19 @@ static void output_log(Mixer *m, const char *what, const SDL_AudioSpec *dev) {
 static void output_worker_start(Mixer *m);
 
 static void output_open(Mixer *m, int rate) {
-    const char *mode = cfg_get("TOTK_AUDIO");
-    if ((mode && !strcmp(mode, "none")) || cfg_get("TOTK_AUDIO_OFF")) {
-        rt_log("audio: TOTK_AUDIO=none: mixing without a device");
+    const char *mode = cfg_get("RFA_AUDIO");
+    if ((mode && !strcmp(mode, "none")) || cfg_get("RFA_AUDIO_OFF")) {
+        rt_log("audio: RFA_AUDIO=none: mixing without a device");
         return;
     }
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         rt_log("audio: SDL audio init failed (%s): mixing without sound", SDL_GetError());
         return;
     }
-    const char *want = cfg_get("TOTK_AUDIO_DEVICE");
+    const char *want = cfg_get("RFA_AUDIO_DEVICE");
     int found;
     m->open_id = device_pick(want, &found);
-    if (!found) rt_log("audio: TOTK_AUDIO_DEVICE '%s' is not connected: the system default plays", want);
+    if (!found) rt_log("audio: RFA_AUDIO_DEVICE '%s' is not connected: the system default plays", want);
     SDL_AudioSpec spec = {SDL_AUDIO_F32, m->channels, rate};
     m->stream = SDL_OpenAudioDeviceStream(m->open_id, &spec, sdl_pull, m);
     if (!m->stream) {
@@ -360,7 +360,7 @@ static void output_open(Mixer *m, int rate) {
     if (!device_is_default(want)) output_worker_start(m);   // watches the chosen device from the start
 }
 
-// ---- switching the output device while the game plays (TOTK_AUDIO_DEVICE is live)
+// ---- switching the output device while the game plays (RFA_AUDIO_DEVICE is live)
 // One worker thread per mixer, started when a device is first chosen, owns the stream from then on: it opens the new
 // device (tens of ms) off the render thread, so the game's audio never waits for it. Once a second, and at once when
 // cfg changes, it resolves the setting again: a chosen device that disappears falls back to the system default, and the
@@ -395,11 +395,11 @@ static void output_switch(Mixer *m, SDL_AudioDeviceID id) {
 static void output_worker(void *p) {
     Mixer *m = p;
     while (!atomic_load(&m->worker_quit)) {
-        const char *want = cfg_get("TOTK_AUDIO_DEVICE");
+        const char *want = cfg_get("RFA_AUDIO_DEVICE");
         int found;
         SDL_AudioDeviceID id = device_pick(want, &found);
         if (id != m->open_id && id != m->failed_id) {
-            if (!found) rt_log("audio: TOTK_AUDIO_DEVICE '%s' is not connected: switching to the system default", want);
+            if (!found) rt_log("audio: RFA_AUDIO_DEVICE '%s' is not connected: switching to the system default", want);
             output_switch(m, id);
         }
         if (id == m->open_id) m->failed_id = 0;
@@ -420,7 +420,7 @@ static void output_watch(Mixer *m) {
     if (ver == m->watch_ver) return;
     m->watch_ver = ver;
     if (m->worker) plat_event_set(&m->wake);
-    else if (!device_is_default(cfg_get("TOTK_AUDIO_DEVICE"))) output_worker_start(m);
+    else if (!device_is_default(cfg_get("RFA_AUDIO_DEVICE"))) output_worker_start(m);
 }
 
 int64_t audio_mixer_pace_ns(AudioRenderer *r, uint64_t now) {
@@ -452,7 +452,7 @@ static void output_push(Mixer *m, const float *out, int frames) {
     if (!m->device_ok) atomic_store(&m->rd, wr + (uint64_t)frames);   // no device: the ring only keeps the latest frames
 }
 
-// TOTK_AUDIO_DUMP=<path>: the sink mix before the clamp as raw interleaved float32 stereo, and every 5 s one log line with
+// RFA_AUDIO_DUMP=<path>: the sink mix before the clamp as raw interleaved float32 stereo, and every 5 s one log line with
 // how many frames were rendered less than 1 ms after the one before (a burst refill). File writes on the render thread:
 // for diagnosis only.
 static void sink_dump(const float *raw, int frames) {
@@ -461,7 +461,7 @@ static void sink_dump(const float *raw, int frames) {
     static uint64_t last, window_start, total, bursts;
     if (!opened) {
         opened = 1;
-        const char *path = cfg_get("TOTK_AUDIO_DUMP");
+        const char *path = cfg_get("RFA_AUDIO_DUMP");
         if (path && *path) f = fopen(path, "wb");
     }
     if (!f) return;
@@ -480,7 +480,7 @@ static void sink_dump(const float *raw, int frames) {
     }
 }
 
-// Level meter (TOTK_TRACE=audio): one line per 5 s of output, and the first nonzero frame.
+// Level meter (RFA_TRACE=audio): one line per 5 s of output, and the first nonzero frame.
 static void level_note(AudioRenderer *r, Mixer *m, const float *out, int frames) {
     if (!(rt_trace & RT_TRACE_AUDIO)) return;
     int sound = 0;
@@ -535,10 +535,10 @@ void audio_mixer_open(AudioRenderer *r) {
     m->sink_written = calloc(sinks, sizeof(uint32_t));
     if (!m->sink_address || !m->sink_size || !m->sink_offset || !m->sink_old || !m->sink_written)
         rt_fatal("audio sink state allocation");
-    const char *pe = cfg_get("TOTK_AUDIO_PREFILL_MS");
+    const char *pe = cfg_get("RFA_AUDIO_PREFILL_MS");
     m->prefill = prefill_blocks_for(pe);
     if (m->prefill < 0) {
-        rt_log("audio: TOTK_AUDIO_PREFILL_MS=%s is not 0..500 ms: using %d", pe, PREFILL_DEFAULT_MS);
+        rt_log("audio: RFA_AUDIO_PREFILL_MS=%s is not 0..500 ms: using %d", pe, PREFILL_DEFAULT_MS);
         m->prefill = PREFILL_DEFAULT_MS / 5;
     }
     m->channels = output_channels();
@@ -1091,7 +1091,7 @@ void audio_mixer_render(AudioRenderer *r, double seconds) {
                 s[1] = ff * (ch[1] ? ch[1][k] : 0) + cf * C + sf * (ch[5] ? ch[5][k] : 0);
             } else if (sink->input_count >= 2) { s[0] = ch[0] ? ch[0][k] : 0; s[1] = ch[1] ? ch[1][k] : 0; }
             else s[0] = s[1] = ch[0] ? ch[0][k] : 0;
-            raw[2 * k] = s[0] * gain; raw[2 * k + 1] = s[1] * gain;   /* TOTK_AUDIO_DUMP: the front pair before clipping */
+            raw[2 * k] = s[0] * gain; raw[2 * k + 1] = s[1] * gain;   /* RFA_AUDIO_DUMP: the front pair before clipping */
             for (int c = 0; c < oc; c++) {
                 float x = s[c] * gain;
                 out[oc * k + c] = x > 1 ? 1 : x < -1 ? -1 : x;

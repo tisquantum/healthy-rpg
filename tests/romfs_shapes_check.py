@@ -30,11 +30,11 @@ static const char *hud_test="16:9", *override_test;
 static int spawns;
 static char args_test[24][2400];
 const char *cfg_get(const char *key) {
-    if (!strcmp(key,"TOTK_ROMFS_INDEX")) return index_test;
-    if (!strcmp(key,"TOTK_ROMFS_PATCHES")) return override_test;
+    if (!strcmp(key,"RFA_ROMFS_INDEX")) return index_test;
+    if (!strcmp(key,"RFA_ROMFS_PATCHES")) return override_test;
     return NULL;
 }
-const char *cfg_value(const char *key) { return !strcmp(key,"TOTK_HUD_WIDTH") ? hud_test : ""; }
+const char *cfg_value(const char *key) { return !strcmp(key,"RFA_HUD_WIDTH") ? hud_test : ""; }
 // Fixed aliases; cfg_probe independently checks the real canonicalization algorithm.
 int cfg_shape_size(unsigned w,unsigned h,unsigned out[2]) {
     if (w*9ull==h*16ull) return 0;
@@ -101,7 +101,7 @@ int main(int argc,char **argv) {
     assert(!strcmp(arg("--aspect"),"2560x1080")); assert(!strcmp(arg("--hud"),"16:9"));
     assert(!strcmp(arg("--version"),"v143")); assert(!strcmp(arg("--prompts"),"pc"));
     assert(arg("--reuse") && strstr(arg("--reuse"),"/romfs-patches-pc"));
-    assert(arg("--binds") && strstr(arg("--binds"),"/totk.ini")); assert(!args_test[19][0]); output_ends("romfs-patches-pc-2560x1080-hud16x9");
+    assert(arg("--binds") && strstr(arg("--binds"),"/ringfit.ini")); assert(!args_test[19][0]); output_ends("romfs-patches-pc-2560x1080-hud16x9");
     assert(romfs_folders_prepare(5120,2160,"romfs-patches-pc")); assert(spawns==2);
     hud_test="full";
     assert(romfs_folders_prepare(5120,2160,"romfs-patches-xbox")); assert(spawns==4);
@@ -115,7 +115,7 @@ int main(int argc,char **argv) {
     // A cap wider than a tall canvas becomes full, never an invalid generator request.
     assert(romfs_folders_prepare(1280,800,NULL)); assert(spawns==8);
     assert(!strcmp(arg("--hud"),"full")); output_ends("romfs-patches-1280x800");
-    // Missing 16:9 prompts at 16:9: only that folder, without --aspect or --hud; pc takes totk.ini's binds
+    // Missing 16:9 prompts at 16:9: only that folder, without --aspect or --hud; pc takes ringfit.ini's binds
     hud_test="16:9";
     snprintf(index_test,sizeof index_test,"%s/sixteen/romfs-index.bin",argv[1]);
     assert(romfs_folders_prepare(1920,1080,"romfs-patches-pc")); assert(spawns==9);
@@ -192,7 +192,7 @@ def main():
                                  (folder / 'sixteen', ())):   # an older setup's install without the prompts' folders
             for name in ('build-cache', 'romfs', 'tools', *prompts):
                 (install / name).mkdir(parents=True, exist_ok=True)
-            for name in ('romfs/romfs.bin', 'tools/make_romfs_patches.py', 'fake-python', 'totk.ini',
+            for name in ('romfs/romfs.bin', 'tools/make_romfs_patches.py', 'fake-python', 'ringfit.ini',
                          *(f'{p}/manifest.tsv' for p in prompts)):
                 (install / name).write_text('# synthetic\n')
             (install / 'build-cache/rebuild.txt').write_text(

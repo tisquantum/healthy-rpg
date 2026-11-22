@@ -1,4 +1,4 @@
-// --probe-cfg: totk.ini parsing, the environment override and a missing file (cfg.c). Needs no game files.
+// --probe-cfg: ringfit.ini parsing, the environment override and a missing file (cfg.c). Needs no game files.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -30,33 +30,33 @@ int probe_cfg(void) {
         "Realtime=0\r\n"
         "[Display]\r\n"
         "GPU_name = \"My GPU 1\"\r\n"
-        "TOTK_Locale = de-DE\r\n"
+        "RFA_Locale = de-DE\r\n"
         "lang =\r\n"
         "trace = a\r\n"
         "trace = b\r\n"
         "no_such_setting = 1\r\n"
         "no equals sign\r\n"
         "last = no newline at the end";
-    plat_setenv("TOTK_LOCALE", NULL);
-    plat_setenv("TOTK_FPS60", NULL);
+    plat_setenv("RFA_LOCALE", NULL);
+    plat_setenv("RFA_FPS60", NULL);
     CHECK(plat_file_write(path, ini, sizeof ini - 1), "write the probe ini");
     CHECK(cfg_load(path) == 1, "load the probe ini");
-    CHECK(EQ(cfg_get("TOTK_FPS60"), "0"), "value read, whitespace trimmed, lower-case key");
-    CHECK(EQ(cfg_get("TOTK_REALTIME"), "0"), "key without spaces, mixed case");
-    CHECK(EQ(cfg_get("TOTK_GPU_NAME"), "My GPU 1"), "quoted value, section ignored");
-    CHECK(EQ(cfg_get("TOTK_LOCALE"), "de-DE"), "TOTK_ prefix accepted in the file");
-    CHECK(cfg_get("TOTK_LANG") == NULL, "empty value is unset");
-    CHECK(EQ(cfg_get("TOTK_TRACE"), "b"), "later line wins");
-    CHECK(cfg_get("TOTK_CLOTH_REALTIME") == NULL, "absent key is NULL");
-    CHECK(cfg_get("TOTK_comment") == NULL, "comment is not a key");
-    CHECK(EQ(cfg_get("TOTK_NO_SUCH_SETTING"), "1"), "unknown key is still readable");
-    plat_setenv("TOTK_FPS60", "1");
-    CHECK(EQ(cfg_get("TOTK_FPS60"), "1"), "environment overrides the file");
-    plat_setenv("TOTK_FPS60", NULL);
-    CHECK(EQ(cfg_get("TOTK_FPS60"), "0"), "file value returns when the variable is removed");
+    CHECK(EQ(cfg_get("RFA_FPS60"), "0"), "value read, whitespace trimmed, lower-case key");
+    CHECK(EQ(cfg_get("RFA_REALTIME"), "0"), "key without spaces, mixed case");
+    CHECK(EQ(cfg_get("RFA_GPU_NAME"), "My GPU 1"), "quoted value, section ignored");
+    CHECK(EQ(cfg_get("RFA_LOCALE"), "de-DE"), "RFA_ prefix accepted in the file");
+    CHECK(cfg_get("RFA_LANG") == NULL, "empty value is unset");
+    CHECK(EQ(cfg_get("RFA_TRACE"), "b"), "later line wins");
+    CHECK(cfg_get("RFA_CLOTH_REALTIME") == NULL, "absent key is NULL");
+    CHECK(cfg_get("RFA_comment") == NULL, "comment is not a key");
+    CHECK(EQ(cfg_get("RFA_NO_SUCH_SETTING"), "1"), "unknown key is still readable");
+    plat_setenv("RFA_FPS60", "1");
+    CHECK(EQ(cfg_get("RFA_FPS60"), "1"), "environment overrides the file");
+    plat_setenv("RFA_FPS60", NULL);
+    CHECK(EQ(cfg_get("RFA_FPS60"), "0"), "file value returns when the variable is removed");
     plat_file_delete(path);
     CHECK(cfg_load(path) == 0, "missing file is not an error");
-    CHECK(cfg_get("TOTK_FPS60") == NULL, "missing file leaves no keys");
+    CHECK(cfg_get("RFA_FPS60") == NULL, "missing file leaves no keys");
 
     // cfg_set / cfg_save: only changed lines move, comments stay, a missing key goes under its section
     static const char before[] =
@@ -92,18 +92,18 @@ int probe_cfg(void) {
         "\r\n"
         "[audio]\r\n"
         "volume = 40\r\n";
-    plat_setenv("TOTK_MOTION", NULL);
-    plat_setenv("TOTK_VOLUME", NULL);
-    plat_setenv("TOTK_RUMBLE_STRENGTH", NULL);
+    plat_setenv("RFA_MOTION", NULL);
+    plat_setenv("RFA_VOLUME", NULL);
+    plat_setenv("RFA_RUMBLE_STRENGTH", NULL);
     CHECK(plat_file_write(path, before, sizeof before - 1), "write the save ini");
     CHECK(cfg_load(path) == 1, "load the save ini");
     unsigned v0 = cfg_version();
-    cfg_set("TOTK_FPS60", "0");
-    cfg_set("TOTK_MOTION", "0");
-    cfg_set("TOTK_RUMBLE_STRENGTH", "80");
-    cfg_set("TOTK_VOLUME", "40");
+    cfg_set("RFA_FPS60", "0");
+    cfg_set("RFA_MOTION", "0");
+    cfg_set("RFA_RUMBLE_STRENGTH", "80");
+    cfg_set("RFA_VOLUME", "40");
     CHECK(cfg_version() == v0 + 4, "cfg_set bumps the version");
-    CHECK(EQ(cfg_get("TOTK_FPS60"), "0") && EQ(cfg_get("TOTK_VOLUME"), "40"), "cfg_set values are read back at once");
+    CHECK(EQ(cfg_get("RFA_FPS60"), "0") && EQ(cfg_get("RFA_VOLUME"), "40"), "cfg_set values are read back at once");
     CHECK(cfg_save_to(path) == 1, "cfg_save_to writes");
     uint64_t got_n = 0;
     uint8_t *got = plat_file_read(path, &got_n);
@@ -115,16 +115,16 @@ int probe_cfg(void) {
     got = plat_file_read(path, &got_n);
     CHECK(got && got_n == sizeof after - 1 && !memcmp(got, after, got_n), "a save with nothing changed keeps the file");
     free(got);
-    CHECK(cfg_load(path) == 1 && EQ(cfg_get("TOTK_FPS60"), "0") && EQ(cfg_get("TOTK_MOTION"), "0") &&
-          EQ(cfg_get("TOTK_RUMBLE_STRENGTH"), "80") && EQ(cfg_get("TOTK_VOLUME"), "40") &&
-          EQ(cfg_get("TOTK_ROMFS_MODS"), "C:\\mods"), "the saved file reads back");
-    const char *held = cfg_get("TOTK_VOLUME");
-    plat_setenv("TOTK_VOLUME", "70");
-    cfg_set("TOTK_VOLUME", "90");
-    CHECK(cfg_from_env("TOTK_VOLUME") && EQ(cfg_get("TOTK_VOLUME"), "70"), "environment wins over cfg_set");
+    CHECK(cfg_load(path) == 1 && EQ(cfg_get("RFA_FPS60"), "0") && EQ(cfg_get("RFA_MOTION"), "0") &&
+          EQ(cfg_get("RFA_RUMBLE_STRENGTH"), "80") && EQ(cfg_get("RFA_VOLUME"), "40") &&
+          EQ(cfg_get("RFA_ROMFS_MODS"), "C:\\mods"), "the saved file reads back");
+    const char *held = cfg_get("RFA_VOLUME");
+    plat_setenv("RFA_VOLUME", "70");
+    cfg_set("RFA_VOLUME", "90");
+    CHECK(cfg_from_env("RFA_VOLUME") && EQ(cfg_get("RFA_VOLUME"), "70"), "environment wins over cfg_set");
     CHECK(EQ(held, "40"), "a pointer cfg_get handed out stays valid after cfg_set");
-    plat_setenv("TOTK_VOLUME", NULL);
-    CHECK(!cfg_from_env("TOTK_VOLUME") && EQ(cfg_get("TOTK_VOLUME"), "90"), "cfg_set value returns without the variable");
+    plat_setenv("RFA_VOLUME", NULL);
+    CHECK(!cfg_from_env("RFA_VOLUME") && EQ(cfg_get("RFA_VOLUME"), "90"), "cfg_set value returns without the variable");
     plat_file_delete(path);
     CHECK(cfg_save_to(path) == 1, "cfg_save_to creates a missing file");
     got = plat_file_read(path, &got_n);
@@ -149,20 +149,20 @@ int probe_cfg(void) {
     CHECK(cfg_meta("BIND_A") == NULL && cfg_meta("FPS_COUNTER") == NULL && cfg_meta("NO_SUCH") == NULL,
           "meta: keys the menu does not show are NULL");
 
-    // cfg_reset: the key's active lines leave totk.ini, the commented example stays
+    // cfg_reset: the key's active lines leave ringfit.ini, the commented example stays
     static const char rbase[] = "[audio]\n# volume = 100\n[input]\nmotion = 0\n";
     static const char *const vol[] = {"VOLUME"};
-    plat_setenv("TOTK_VOLUME", NULL);
+    plat_setenv("RFA_VOLUME", NULL);
     CHECK(plat_file_write(path, rbase, sizeof rbase - 1), "write the reset ini");
     CHECK(cfg_load(path) == 1, "load the reset ini");
-    cfg_set("TOTK_VOLUME", "40");
+    cfg_set("RFA_VOLUME", "40");
     CHECK(cfg_save_to(path) == 1 && cfg_last_save_ok(), "reset: volume saved");
     got = plat_file_read(path, &got_n);
     CHECK(got && strstr((const char *)got, "\nvolume = 40\n"), "reset: the active line is in the file");
     free(got);
     unsigned v1 = cfg_version();
     CHECK(cfg_reset(vol, 1) == 1, "reset: one key reset");
-    CHECK(cfg_version() > v1 && cfg_get("TOTK_VOLUME") == NULL, "reset: the value is gone in memory, the version moved");
+    CHECK(cfg_version() > v1 && cfg_get("RFA_VOLUME") == NULL, "reset: the value is gone in memory, the version moved");
     CHECK(cfg_reset(vol, 1) == 0, "reset: a key already reset counts 0");
     CHECK(cfg_save_to(path) == 1, "reset: save");
     got = plat_file_read(path, &got_n);
@@ -170,31 +170,31 @@ int probe_cfg(void) {
           "reset: no active volume line, the commented example and the other keys stay");
     if (got && (got_n != sizeof rbase - 1 || memcmp(got, rbase, got_n))) fprintf(stderr, "---- saved:\n%s\n----\n", got);
     free(got);
-    cfg_set("TOTK_VOLUME", "55");
-    CHECK(cfg_reset(vol, 1) == 1 && cfg_get("TOTK_VOLUME") == NULL, "reset: a value set after a save resets too");
-    cfg_set("TOTK_VOLUME", "60");
-    CHECK(cfg_save_to(path) == 1 && EQ(cfg_get("TOTK_VOLUME"), "60"), "reset then set before the save: the set wins");
+    cfg_set("RFA_VOLUME", "55");
+    CHECK(cfg_reset(vol, 1) == 1 && cfg_get("RFA_VOLUME") == NULL, "reset: a value set after a save resets too");
+    cfg_set("RFA_VOLUME", "60");
+    CHECK(cfg_save_to(path) == 1 && EQ(cfg_get("RFA_VOLUME"), "60"), "reset then set before the save: the set wins");
     got = plat_file_read(path, &got_n);
     CHECK(got && strstr((const char *)got, "\nvolume = 60\n"), "reset then set: the new line is written");
     free(got);
 
     // an active line with an empty value has no entry in memory; Reset still removes it from the file
     static const char rempty[] = "[audio]\n# volume = 100\nvolume =\n[input]\nmotion = 0\n";
-    CHECK(plat_file_write(path, rempty, sizeof rempty - 1) && cfg_load(path) == 1 && cfg_get("TOTK_VOLUME") == NULL,
+    CHECK(plat_file_write(path, rempty, sizeof rempty - 1) && cfg_load(path) == 1 && cfg_get("RFA_VOLUME") == NULL,
           "reset: load an ini with an empty value");
     CHECK(cfg_reset(vol, 1) == 0 && cfg_save_to(path) == 1, "reset: an empty-valued key saves");
     got = plat_file_read(path, &got_n);
     CHECK(got && got_n == sizeof rbase - 1 && !memcmp(got, rbase, got_n), "reset: the empty-valued line is gone");
     free(got);
-    cfg_set("TOTK_VOLUME", "60");
+    cfg_set("RFA_VOLUME", "60");
     CHECK(cfg_save_to(path) == 1, "reset: volume 60 again for the environment case");
 
     // a key the environment sets is skipped and keeps its file line
-    CHECK(cfg_load(path) == 1 && EQ(cfg_get("TOTK_VOLUME"), "60"), "reset: reload");
-    plat_setenv("TOTK_VOLUME", "70");
+    CHECK(cfg_load(path) == 1 && EQ(cfg_get("RFA_VOLUME"), "60"), "reset: reload");
+    plat_setenv("RFA_VOLUME", "70");
     CHECK(cfg_reset(vol, 1) == 0, "reset: an environment-set key is skipped");
-    plat_setenv("TOTK_VOLUME", NULL);
-    CHECK(EQ(cfg_get("TOTK_VOLUME"), "60"), "reset: the skipped key keeps its value");
+    plat_setenv("RFA_VOLUME", NULL);
+    CHECK(EQ(cfg_get("RFA_VOLUME"), "60"), "reset: the skipped key keeps its value");
     CHECK(cfg_save_to(path) == 1, "reset: save after a skip");
     got = plat_file_read(path, &got_n);
     CHECK(got && strstr((const char *)got, "\nvolume = 60\n"), "reset: the skipped key keeps its file line");
@@ -202,16 +202,16 @@ int probe_cfg(void) {
 
     // a failed save: the call fails, cfg_last_save_ok says so, the value stays set and a later save works
     CHECK(cfg_last_save_ok() == 1, "save status: ok after a good save");
-    cfg_set("TOTK_VOLUME", "20");
+    cfg_set("RFA_VOLUME", "20");
     char bad[1100];
     snprintf(bad, sizeof bad, "%s", path);
     strcpy(plat_last_sep(bad) + 1, "no-such-dir/cfg-probe.ini");
-    CHECK(cfg_save_to(bad) == 0 && cfg_last_save_ok() == 0 && EQ(cfg_get("TOTK_VOLUME"), "20"),
+    CHECK(cfg_save_to(bad) == 0 && cfg_last_save_ok() == 0 && EQ(cfg_get("RFA_VOLUME"), "20"),
           "save status: an unwritable path fails, the value stays");
-    cfg_set("TOTK_VOLUME", "21");
+    cfg_set("RFA_VOLUME", "21");
     CHECK(plat_file_write(path, rbase, sizeof rbase - 1), "write the read-only ini");
     CHECK(plat_file_set_readonly(path, 1), "set the file read-only");
-    CHECK(cfg_save_to(path) == 0 && cfg_last_save_ok() == 0 && EQ(cfg_get("TOTK_VOLUME"), "21"),
+    CHECK(cfg_save_to(path) == 0 && cfg_last_save_ok() == 0 && EQ(cfg_get("RFA_VOLUME"), "21"),
           "save status: a read-only file fails, cfg_get returns the new value");
     plat_file_set_readonly(path, 0);
     CHECK(cfg_save_to(path) == 1 && cfg_last_save_ok() == 1, "save status: the retry after the failure works");
@@ -236,12 +236,12 @@ int probe_cfg(void) {
     memset(dn, 0, sizeof dn);
     dn[KEY_T] = 1;
     CHECK(input_map_buttons(dn) == 1ull << B_Y, "keys: T is Y too (the left button is A in the menus)");
-    plat_setenv("TOTK_BIND_X", "key:t");
+    plat_setenv("RFA_BIND_X", "key:t");
     input_map_configure();
     CHECK(input_map_buttons(dn) == 1ull << B_X, "bind: bind_X = key:t takes T from Y's defaults");
     dn[KEY_T] = 0, dn[KEY_MOUSE_L] = 1;
     CHECK(input_map_buttons(dn) == 1ull << B_Y, "bind: Y keeps the left mouse button");
-    plat_setenv("TOTK_BIND_X", NULL);
+    plat_setenv("RFA_BIND_X", NULL);
     input_map_reset();
     memset(dn, 0, sizeof dn);
     dn[KEY_X] = dn[KEY_TAB] = dn[KEY_M] = dn[KEY_LCTRL] = dn[KEY_3] = 1;
@@ -291,19 +291,19 @@ int probe_cfg(void) {
           "pad stick: a square gate's corner stays on the unit circle");
     input_pad_stick(0, 32767 / 2 + 1, 0.2f, st);
     CHECK(abs(st[1] - 32767 * 3 / 8) <= 3, "pad stick: half deflection past a 20% zone is (0.5 - 0.2) / 0.8 of full");
-    plat_setenv("TOTK_STICK_DEADZONE", "12");
-    plat_setenv("TOTK_LSTICK_DEADZONE", NULL);
-    plat_setenv("TOTK_RSTICK_DEADZONE", NULL);
+    plat_setenv("RFA_STICK_DEADZONE", "12");
+    plat_setenv("RFA_LSTICK_DEADZONE", NULL);
+    plat_setenv("RFA_RSTICK_DEADZONE", NULL);
     CHECK(fabsf(input_pad_deadzone(0) - 0.12f) < 1e-6f && fabsf(input_pad_deadzone(1) - 0.12f) < 1e-6f,
           "pad dead zone: both sticks follow stick_deadzone while lstick/rstick are unset");
-    plat_setenv("TOTK_RSTICK_DEADZONE", "20");
+    plat_setenv("RFA_RSTICK_DEADZONE", "20");
     CHECK(fabsf(input_pad_deadzone(0) - 0.12f) < 1e-6f && fabsf(input_pad_deadzone(1) - 0.20f) < 1e-6f,
           "pad dead zone: rstick_deadzone sets the right stick alone");
-    plat_setenv("TOTK_LSTICK_DEADZONE", "80");
+    plat_setenv("RFA_LSTICK_DEADZONE", "80");
     CHECK(fabsf(input_pad_deadzone(0) - 0.5f) < 1e-6f, "pad dead zone: clamped to 50%");
-    plat_setenv("TOTK_STICK_DEADZONE", NULL);
-    plat_setenv("TOTK_LSTICK_DEADZONE", NULL);
-    plat_setenv("TOTK_RSTICK_DEADZONE", NULL);
+    plat_setenv("RFA_STICK_DEADZONE", NULL);
+    plat_setenv("RFA_LSTICK_DEADZONE", NULL);
+    plat_setenv("RFA_RSTICK_DEADZONE", NULL);
     CHECK(input_stick_percent(32767, 0) > 99.99 && input_stick_percent(32767, 0) < 100.01 &&
               input_stick_percent(0, 0) == 0 && fabs(input_stick_percent(3000, -4000) - 5000 * 100.0 / 32767) < 1e-9,
           "stick percent: an axis's end is 100%, the centre 0%, round in between");
@@ -379,8 +379,8 @@ int probe_cfg(void) {
             plat_file_write(f, "#\n", 2);
         }
         snprintf(f, sizeof f, "%s/romfs-index.bin", dir);
-        plat_setenv("TOTK_ROMFS_INDEX", f);
-        plat_setenv("TOTK_HUD_WIDTH", NULL);
+        plat_setenv("RFA_ROMFS_INDEX", f);
+        plat_setenv("RFA_HUD_WIDTH", NULL);
         static const char *const capped[] = {"romfs-patches-2560x1080-hud16x9",
                                              "romfs-patches-xbox-2560x1080-hud16x9",
                                              "romfs-patches-3840x1080-hud21x9"};
@@ -388,14 +388,14 @@ int probe_cfg(void) {
             snprintf(f, sizeof f, "%s/%s/manifest.tsv", dir, capped[i]);
             plat_file_delete(f);
         }
-        cfg_set("TOTK_HUD_WIDTH", "full");
+        cfg_set("RFA_HUD_WIDTH", "full");
         CHECK(romfs_shaped_ready(2560, 1080) && romfs_shaped_ready(5120, 2160) && !romfs_shaped_ready(3440, 1440),
               "shape: 5120x2160 finds 2560x1080's layout folder, 3440x1440 does not");
         CHECK(romfs_shaped_prompts_ready("romfs-patches-xbox", 5120, 2160) &&
                   !romfs_shaped_prompts_ready("romfs-patches-xbox", 2560, 1080) &&
                   !romfs_shaped_prompts_ready("romfs-patches-pc", 5120, 2160),
               "shape: an older install's exact-size prompts folder serves that size only");
-        cfg_set("TOTK_HUD_WIDTH", "16:9");
+        cfg_set("RFA_HUD_WIDTH", "16:9");
         CHECK(romfs_shaped_ready(5120, 2160) && romfs_folders_missing(5120, 2160, NULL) == ROMFS_NEED_LAYOUT,
               "HUD: a full layout allows wide output but does not hide a missing selected cap");
         for (size_t i = 0; i < sizeof capped / sizeof *capped; i++) {
@@ -408,12 +408,12 @@ int probe_cfg(void) {
                   romfs_folders_missing(5120, 2160, "romfs-patches-pc") ==
                       (ROMFS_NEED_PROMPTS | ROMFS_NEED_SHAPED_PROMPTS),
               "HUD: canonical capped layouts serve aliases, including Xbox; missing PC prompts still need preparation");
-        cfg_set("TOTK_HUD_WIDTH", "21:9");
+        cfg_set("RFA_HUD_WIDTH", "21:9");
         CHECK(romfs_folders_missing(5120, 2160, NULL) && !romfs_folders_missing(5120, 1440, NULL),
               "HUD: a different cap needs a different folder; 5120x1440 uses the 3840x1080 shape");
-        cfg_set("TOTK_HUD_WIDTH", "full");
+        cfg_set("RFA_HUD_WIDTH", "full");
         CHECK(!romfs_shaped_ready(5120, 1440), "HUD: switching to full does not reuse a capped-only layout");
-        cfg_set("TOTK_HUD_WIDTH", "21:9");
+        cfg_set("RFA_HUD_WIDTH", "21:9");
         CHECK(!romfs_folders_missing(1920, 1080, NULL), "HUD: 16:9 output ignores a wider cap");
         // The 16:9 prompts' folder is needed at every shape (an older setup or a failed step left it out); at 16:9
         // nothing shaped is
@@ -429,20 +429,20 @@ int probe_cfg(void) {
                    (ROMFS_NEED_PROMPTS | ROMFS_NEED_SHAPED_PROMPTS)) == ROMFS_NEED_SHAPED_PROMPTS,
               "folders: present 16:9 prompts leave only the shaped folder to make");
         plat_file_delete(f);
-        plat_setenv("TOTK_ROMFS_PATCHES", "0");
+        plat_setenv("RFA_ROMFS_PATCHES", "0");
         CHECK(!romfs_folders_missing(5120, 2160, NULL) && !romfs_folders_missing(1920, 1080, "romfs-patches-pc"),
               "HUD: explicit overlay overrides do not request generated layouts or prompts");
-        plat_setenv("TOTK_ROMFS_PATCHES", NULL);
+        plat_setenv("RFA_ROMFS_PATCHES", NULL);
         // Without build-cache/rebuild.txt (a source build) nothing starts: the menu's notes keep "run the setup
         // again" and the start spawns nothing (romfs.c overlay_init)
         CHECK(!romfs_folders_can_prepare() && !romfs_folders_prepare(5120, 2160, "romfs-patches-pc"),
               "folders: no setup's tools, no generator");
-        cfg_set("TOTK_HUD_WIDTH", "full");
+        cfg_set("RFA_HUD_WIDTH", "full");
         for (size_t i = 0; i < sizeof capped / sizeof *capped; i++) {
             snprintf(f, sizeof f, "%s/%s/manifest.tsv", dir, capped[i]);
             plat_file_delete(f);
         }
-        plat_setenv("TOTK_ROMFS_INDEX", NULL);
+        plat_setenv("RFA_ROMFS_INDEX", NULL);
     }
     uint8_t pd[PAD_COUNT] = {0};
     pd[PAD_SOUTH] = pd[PAD_NORTH] = 1;
@@ -524,30 +524,30 @@ int probe_cfg(void) {
     CHECK(!strcmp(line, "none"), "edit: a stick direction without keys is none");
     // defaults live in the CfgMeta table: cfg_value and the typed accessors fall back to it
     cfg_load("cfg-probe-missing.ini");
-    plat_setenv("TOTK_FPS60", NULL);
-    plat_setenv("TOTK_MOUSE_SENS", NULL);
-    plat_setenv("TOTK_FREE_CORES", NULL);
-    CHECK(cfg_bool("TOTK_FPS60") == 1, "default: unset FPS60 is on");
-    CHECK(EQ(cfg_value("TOTK_VK_PRESENT"), "mailbox") && cfg_int("TOTK_SPLIT_DRAWS") == 64, "default: text and integer");
-    plat_setenv("TOTK_MOUSE_SENS", "2.5");
-    CHECK(cfg_double("TOTK_MOUSE_SENS") == 2.5, "double: the environment value");
-    plat_setenv("TOTK_MOUSE_SENS", "fast");
-    CHECK(cfg_double("TOTK_MOUSE_SENS") == 1.0, "double: a value that does not parse gives the default");
-    plat_setenv("TOTK_MOUSE_SENS", NULL);
-    cfg_set("TOTK_MOUSE_SENS", "3");
-    CHECK(cfg_double("TOTK_MOUSE_SENS") == 3.0 && cfg_int("TOTK_MOUSE_SENS") == 3, "a cfg_set value beats the default");
-    CHECK(cfg_bool("TOTK_FREE_CORES") == 0, "free_cores unset: off");
-    plat_setenv("TOTK_FREE_CORES", "0");
-    CHECK(cfg_bool("TOTK_FREE_CORES") == 0, "free_cores 0 gives the same as unset");
-    plat_setenv("TOTK_FREE_CORES", "1");
-    CHECK(cfg_bool("TOTK_FREE_CORES") == 1, "free_cores 1: on");
-    plat_setenv("TOTK_FREE_CORES", NULL);
+    plat_setenv("RFA_FPS60", NULL);
+    plat_setenv("RFA_MOUSE_SENS", NULL);
+    plat_setenv("RFA_FREE_CORES", NULL);
+    CHECK(cfg_bool("RFA_FPS60") == 1, "default: unset FPS60 is on");
+    CHECK(EQ(cfg_value("RFA_VK_PRESENT"), "mailbox") && cfg_int("RFA_SPLIT_DRAWS") == 64, "default: text and integer");
+    plat_setenv("RFA_MOUSE_SENS", "2.5");
+    CHECK(cfg_double("RFA_MOUSE_SENS") == 2.5, "double: the environment value");
+    plat_setenv("RFA_MOUSE_SENS", "fast");
+    CHECK(cfg_double("RFA_MOUSE_SENS") == 1.0, "double: a value that does not parse gives the default");
+    plat_setenv("RFA_MOUSE_SENS", NULL);
+    cfg_set("RFA_MOUSE_SENS", "3");
+    CHECK(cfg_double("RFA_MOUSE_SENS") == 3.0 && cfg_int("RFA_MOUSE_SENS") == 3, "a cfg_set value beats the default");
+    CHECK(cfg_bool("RFA_FREE_CORES") == 0, "free_cores unset: off");
+    plat_setenv("RFA_FREE_CORES", "0");
+    CHECK(cfg_bool("RFA_FREE_CORES") == 0, "free_cores 0 gives the same as unset");
+    plat_setenv("RFA_FREE_CORES", "1");
+    CHECK(cfg_bool("RFA_FREE_CORES") == 1, "free_cores 1: on");
+    plat_setenv("RFA_FREE_CORES", NULL);
     // 0.1.9's pad_layout = xbox_prompts (cfg.c migrate): read as the Nintendo layout with the Xbox prompts, saved so
-    plat_setenv("TOTK_PAD_LAYOUT", NULL);
-    plat_setenv("TOTK_PROMPTS", NULL);
+    plat_setenv("RFA_PAD_LAYOUT", NULL);
+    plat_setenv("RFA_PROMPTS", NULL);
     static const char old_layout[] = "[input]\r\npad_layout = xbox_prompts\r\n";
     CHECK(plat_file_write(path, old_layout, sizeof old_layout - 1) && cfg_load(path) == 1 &&
-              EQ(cfg_get("TOTK_PAD_LAYOUT"), "nintendo") && EQ(cfg_get("TOTK_PROMPTS"), "xbox"),
+              EQ(cfg_get("RFA_PAD_LAYOUT"), "nintendo") && EQ(cfg_get("RFA_PROMPTS"), "xbox"),
           "0.1.9's pad_layout = xbox_prompts reads as nintendo with prompts = xbox");
     CHECK(cfg_save_to(path) == 1, "the read pad layout and prompts save");
     uint64_t saved_n = 0;
@@ -557,7 +557,7 @@ int probe_cfg(void) {
     free(saved);
     static const char old_layout_own[] = "[input]\r\npad_layout = xbox_prompts\r\nprompts = nintendo\r\n";
     CHECK(plat_file_write(path, old_layout_own, sizeof old_layout_own - 1) && cfg_load(path) == 1 &&
-              EQ(cfg_get("TOTK_PAD_LAYOUT"), "nintendo") && EQ(cfg_get("TOTK_PROMPTS"), "nintendo"),
+              EQ(cfg_get("RFA_PAD_LAYOUT"), "nintendo") && EQ(cfg_get("RFA_PROMPTS"), "nintendo"),
           "a prompts line of the file's own wins over 0.1.9's pad_layout = xbox_prompts");
     plat_file_delete(path);
     cfg_load("cfg-probe-missing.ini");
@@ -567,7 +567,7 @@ int probe_cfg(void) {
         if (!*m->def) continue;
         listed++;
         char name[96];
-        snprintf(name, sizeof name, "TOTK_%s", m->key);
+        snprintf(name, sizeof name, "RFA_%s", m->key);
         plat_setenv(name, "");
         // cfg_get may supply a display or device-profile default (notably OUTPUT_RES on an ultrawide monitor).
         // The metadata default is used only when those leave the setting unset.

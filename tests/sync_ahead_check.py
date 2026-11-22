@@ -1,4 +1,4 @@
-"""Exercise the production sync-ahead wait selection with a deterministic back end (TOTK_SYNC_AHEAD 0, 1, check; shadow
+"""Exercise the production sync-ahead wait selection with a deterministic back end (RFA_SYNC_AHEAD 0, 1, check; shadow
 storage on and off, the in-place form's wait up to a one-off value).
 
     python tests/sync_ahead_check.py [--cc path/to/clang]
@@ -38,11 +38,11 @@ static const GfxBackend backend = {done, cpu_synced, wait_for};
 static const GfxBackend *gfx_backend(void) { return &backend; }
 // enabled: 0 off, 1 on, 2 check (the wait stays exact; vk_ahead.c is told what the late wait would have waited for)
 static const char *cfg_value(const char *name) {
-    assert(!strcmp(name, "TOTK_SYNC_AHEAD"));
+    assert(!strcmp(name, "RFA_SYNC_AHEAD"));
     return enabled == 2 ? "check" : enabled ? "1" : "0";
 }
 static int entry_calls, lag_calls, done_calls, done_ok, oneshot_calls;
-static int vk_ahead_on;   // the detector: check mode, or the switch on with TOTK_SYNC_AHEAD_CHECK=1 (det)
+static int vk_ahead_on;   // the detector: check mode, or the switch on with RFA_SYNC_AHEAD_CHECK=1 (det)
 static uint64_t oneshot, oneshot_lo, oneshot_hi;   // the back end's one-off value (vk_ahead_oneshot: in (lo, hi] or 0)
 static uint64_t vk_ahead_oneshot(uint64_t lo, uint64_t hi) {
     oneshot_calls++, oneshot_lo = lo, oneshot_hi = hi;
@@ -61,7 +61,7 @@ static int vk_mem_shadow_on(void) { return shadow; }
 static int vk_mem_mirror_on(void) { return mirror; }
 static uint64_t nvn_fence_last(void) { return last; }
 static void rt_log(const char *format, ...) { (void)format; }
-// The patch table: set qstamp exists on 1.4.3 only and starts as TOTK_SYNC_AHEAD says (runtime/patches.c).
+// The patch table: set qstamp exists on 1.4.3 only and starts as RFA_SYNC_AHEAD says (runtime/patches.c).
 static int qstamp_on;
 static int rt_patch_set(const char *name) { return !strcmp(name, "qstamp") && rt_game_version == 143 ? 20 : -1; }
 static void rt_patch_switch(int set, int on) { if (set == 20) qstamp_on = on; else assert(set == -1); }

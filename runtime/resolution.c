@@ -5,7 +5,7 @@
 // MacNativeGames contributors) make the game read both sizes from the patch page, and the texture heap that holds the
 // output- and scene-sized render targets grows with them.
 //
-// Settings, read at start: TOTK_OUTPUT_RES = <w>x<h> (default 1920x1080, the game's own), TOTK_RENDER_SCALE = the
+// Settings, read at start: RFA_OUTPUT_RES = <w>x<h> (default 1920x1080, the game's own), RFA_RENDER_SCALE = the
 // scene's size relative to the output: "game" (default, 5/6, the game's 1600x900 at 1080p) or a percentage; above 100
 // the game supersamples its scene, which smooths edges (anti-aliasing) at the cost of GPU time. The game's own final
 // pass (FSR 1 EASU) scales the scene to the output; the present scales the output to the window (vk_fsr.c).
@@ -58,19 +58,19 @@
 static struct {
     int decided;
     unsigned ow, oh, sw, sh;   // output and scene
-    unsigned aw, ah;           // the output TOTK_OUTPUT_RES asks for, before shape_fallback
+    unsigned aw, ah;           // the output RFA_OUTPUT_RES asks for, before shape_fallback
     int scene_set;             // the scene differs from the game's 5/6 of the output
     int heapdef_ok;            // romfs.c serves the grown HeapDef
     int on;                    // res_init switched the patch sets on
-    unsigned shadow;           // fixed sun shadow map size (TOTK_SHADOW_RES), 0: the game's own
-    double dlss_k;             // TOTK_DLSS quality/balanced/performance/ultra_performance: the scene's share of the output, else 0
+    unsigned shadow;           // fixed sun shadow map size (RFA_SHADOW_RES), 0: the game's own
+    double dlss_k;             // RFA_DLSS quality/balanced/performance/ultra_performance: the scene's share of the output, else 0
     double base_k;             // the scene's share without a DLSS mode (render_scale, or the game's 5/6)
     unsigned hw, hh;           // the largest scene a DLSS mode change can ask for: the heap is sized for it
     int live;                  // 1.4.3 with DLSS able to run: the DLSS mode can change while the game runs
 } R;
 
 // The scene size is decided before the device exists, so NGX cannot be asked yet. NGX loads DLSS from nvngx_dlss.dll
-// next to totk.exe on Windows, libnvidia-ngx-dlss.so.<version> next to totk on Linux (vk_dlaa.c vk_dlaa_init):
+// next to ringfit.exe on Windows, libnvidia-ngx-dlss.so.<version> next to ringfit on Linux (vk_dlaa.c vk_dlaa_init):
 // without that file DLSS never runs, and a DLSS mode would leave the game's plain scaling at 50..67 % of the output.
 static int dlss_dll(void) {
 #ifdef _WIN32
@@ -130,7 +130,7 @@ static int scene_for(double k, unsigned *w, unsigned *h) {
     return fit < 1.0;
 }
 
-// The scene's share of the output for a TOTK_DLSS mode; 0 for dlaa (the scene keeps base_k), while DLSS/DLAA is off
+// The scene's share of the output for a RFA_DLSS mode; 0 for dlaa (the scene keeps base_k), while DLSS/DLAA is off
 // (the mode the menu still holds would shrink the scene for the plain upscaler) and where the engine picked at start
 // cannot run (upscaler_ready).
 static double dlss_share(const char *m) {
@@ -143,10 +143,10 @@ static double dlss_share(const char *m) {
             int ready = upscaler_ready();
             if (!ready && !told++) {
 #ifdef _WIN32
-                rt_log("resolution: DLSS %s needs nvngx_dlss.dll next to totk.exe, which is missing: the scene follows "
+                rt_log("resolution: DLSS %s needs nvngx_dlss.dll next to ringfit.exe, which is missing: the scene follows "
                        "render_scale", m);
 #else
-                rt_log("resolution: DLSS %s needs libnvidia-ngx-dlss.so.<version> next to totk, which is missing: the "
+                rt_log("resolution: DLSS %s needs libnvidia-ngx-dlss.so.<version> next to ringfit, which is missing: the "
                        "scene follows render_scale", m);
 #endif
             }
@@ -159,10 +159,10 @@ static double dlss_share(const char *m) {
 // overlay_init), which the installer makes but a developer build only has after tools/make_romfs_patches.py --aspect.
 // Without it the camera would widen while the 16:9 HUD stretched across the picture, so the game draws the largest
 // 16:9 size that fits inside the asked one and the camera aspect patch stays off (res_init); gfx_present.c shows the
-// picture with bars (present setting aspect). Not when TOTK_ROMFS_PATCHES names the overlay itself or the game version
-// has no camera aspect patch. TOTK_OUTPUT_RES is restart-only (cfg.c, RESTART), so this one decision holds all run.
+// picture with bars (present setting aspect). Not when RFA_ROMFS_PATCHES names the overlay itself or the game version
+// has no camera aspect patch. RFA_OUTPUT_RES is restart-only (cfg.c, RESTART), so this one decision holds all run.
 static void shape_fallback(void) {
-    const char *own = cfg_get("TOTK_ROMFS_PATCHES");
+    const char *own = cfg_get("RFA_ROMFS_PATCHES");
     unsigned out[2] = {R.ow, R.oh};
     if (own || !res_wants_wide_overlay(out) || romfs_shaped_ready(R.ow, R.oh)) return;
     unsigned h = R.oh, w = R.ow;
@@ -179,7 +179,7 @@ static void decide(void) {
     R.decided = 1;
     R.ow = R.aw = BASE_W;
     R.oh = R.ah = BASE_H;
-    const char *o = cfg_value("TOTK_OUTPUT_RES");
+    const char *o = cfg_value("RFA_OUTPUT_RES");
     unsigned w = 0, h = 0;
     char tail;
     if (sscanf(o, "%ux%u%c", &w, &h, &tail) == 2 && w >= 1280 && h >= 720 && w <= 7680 && h <= 4320) {
@@ -187,9 +187,9 @@ static void decide(void) {
         R.oh = R.ah = h & ~1u;
         shape_fallback();
     } else {
-        rt_log("resolution: TOTK_OUTPUT_RES=%s is not <width>x<height> in 1280x720..7680x4320; 1920x1080", o);
+        rt_log("resolution: RFA_OUTPUT_RES=%s is not <width>x<height> in 1280x720..7680x4320; 1920x1080", o);
     }
-    const char *s = cfg_value("TOTK_RENDER_SCALE");
+    const char *s = cfg_value("RFA_RENDER_SCALE");
     double k = 5.0 / 6.0;
     if (strcmp(s, "game")) {
         char *end;
@@ -198,14 +198,14 @@ static void decide(void) {
             k = pct / 100.0;
             R.scene_set = 1;
         } else {
-            rt_log("resolution: TOTK_RENDER_SCALE=%s is not game or a percentage 25..400; game", s);
+            rt_log("resolution: RFA_RENDER_SCALE=%s is not game or a percentage 25..400; game", s);
         }
     }
-    const char *sr = cfg_value("TOTK_SHADOW_RES");
+    const char *sr = cfg_value("RFA_SHADOW_RES");
     if (strcmp(sr, "game")) {
         unsigned n = (unsigned)atoi(sr);
         if (n >= 256 && n <= 4096 && !(n & 7)) R.shadow = n;
-        else rt_log("resolution: TOTK_SHADOW_RES=%s is not game or a size 256..4096 (a multiple of 8); game", sr);
+        else rt_log("resolution: RFA_SHADOW_RES=%s is not game or a size 256..4096 (a multiple of 8); game", sr);
     }
     // A DLSS mode other than dlaa sets the scene size instead. On 1.4.3 with the scene upscaler able to run (DLSS with
     // its DLL there, or FSR 3.1 in the build)
@@ -214,7 +214,7 @@ static void decide(void) {
     // unless render_scale or a DLSS mode asks for another, and a heap sized for that scene alone.
     R.base_k = k;
     R.live = RT_V143 && vk_upscaler_on() && upscaler_ready();
-    const char *m = cfg_value("TOTK_DLSS");
+    const char *m = cfg_value("RFA_DLSS");
     R.dlss_k = dlss_share(m);
     if (R.dlss_k) rt_log("resolution: DLSS %s: the scene at %.0f %% of the output (render_scale ignored)", m, R.dlss_k * 100);
     double sk = R.dlss_k ? R.dlss_k : k;
@@ -260,7 +260,7 @@ static double scene_scale(void) {
 
 uint64_t res_heap_extra_bytes(void) { return ((res_heap_extra_kib() << 10) + 0x1fffff) & ~0x1fffffull; }
 
-// TOTK_GRASS_RANGE (percent, 50 to 400; 100 = the game's): how far around the camera grass blades grow. The near grass
+// RFA_GRASS_RANGE (percent, 50 to 400; 100 = the game's): how far around the camera grass blades grow. The near grass
 // map (the grass patch set, recomp/patches-v121.txt and patches-v143.txt) covers 62.5 m and draws into 256x256 and
 // 128x128 textures; other values scale the extent, its step and both textures together, so the grass keeps its detail
 // per metre. The larger textures come from the grass heap "草" of the HeapDef, which has no room for them (at 200 %
@@ -268,7 +268,7 @@ uint64_t res_heap_extra_bytes(void) { return ((res_heap_extra_kib() << 10) + 0x1
 // the textures' growth in area (k^2 - 1).
 #define GRASS_HEAP_KIB 9318
 static int grass_pct(void) {
-    int pct = cfg_int("TOTK_GRASS_RANGE");
+    int pct = cfg_int("RFA_GRASS_RANGE");
     return pct < 50 ? 50 : pct > 400 ? 400 : pct;
 }
 uint64_t res_grass_heap_extra_kib(void) {
@@ -277,26 +277,26 @@ uint64_t res_grass_heap_extra_kib(void) {
 }
 uint64_t res_grass_heap_extra_bytes(void) { return ((res_grass_heap_extra_kib() << 10) + 0x1fffff) & ~0x1fffffull; }
 
-// TOTK_TEX_HEAP_EXTRA_MB (0 to 4096): more room in "TextureHeap" and its parent "ゲームグラフィックス", the heap the
+// RFA_TEX_HEAP_EXTRA_MB (0 to 4096): more room in "TextureHeap" and its parent "ゲームグラフィックス", the heap the
 // world's textures stream into. HD texture packs made for emulators with 8 GB of DRAM grow it by about 3.3 GiB in their
 // own HeapDef; without the room the game runs out and starts its panic Blood Moon over and over. The pool and the heap
 // cap grow by the same amount (memory.c mem_init).
 static uint64_t mod_tex_heap_kib(void);
 
 static uint64_t cfg_tex_heap_kib(void) {
-    const char *v = cfg_get("TOTK_TEX_HEAP_EXTRA_MB");
+    const char *v = cfg_get("RFA_TEX_HEAP_EXTRA_MB");
     if (!v || !*v) return 0;
     char *end;
     long mb = strtol(v, &end, 10);
     if (end == v || *end || mb < 0 || mb > 4096) {
         static int logged;
-        if (!logged++) rt_log("resolution: TOTK_TEX_HEAP_EXTRA_MB=%s is not 0..4096; 0", v);
+        if (!logged++) rt_log("resolution: RFA_TEX_HEAP_EXTRA_MB=%s is not 0..4096; 0", v);
         return 0;
     }
     return (uint64_t)mb << 10;
 }
 
-// The larger of TOTK_TEX_HEAP_EXTRA_MB and what an enabled mod's own HeapDef adds to the texture heap (mod_tex_heap_kib).
+// The larger of RFA_TEX_HEAP_EXTRA_MB and what an enabled mod's own HeapDef adds to the texture heap (mod_tex_heap_kib).
 static uint64_t tex_heap_extra_kib(void) {
     uint64_t c = cfg_tex_heap_kib(), m = mod_tex_heap_kib();
     return c > m ? c : m;
@@ -373,7 +373,7 @@ static int heapdef_open(const void *in, size_t n, Byml *b, uint32_t *heaps, cons
 // 4K pack for TotK: by 3,419,000 KiB, 3.3 GiB, for the emulators' 8 GB memory option). Served as it is, the game asks
 // for that room and the application pool has none: it crashed at start (issue #673). So before mem_init sizes the pool,
 // every switched-on mod's HeapDef is read (mods.c mods_peek_romfs: mods_scan needs paths main sets later) and the
-// largest TextureHeap growth over the shipped size counts as TOTK_TEX_HEAP_EXTRA_MB (the larger of the two, at most
+// largest TextureHeap growth over the shipped size counts as RFA_TEX_HEAP_EXTRA_MB (the larger of the two, at most
 // 4 GiB). romfs.c heapdef_overlay then serves another table grown by that amount in the pack's place: the table of the
 // highest switched-on mod below it whose texture heap is not grown, else the game's own, so the other heaps keep the
 // sizes the content that runs needs.
@@ -454,7 +454,7 @@ int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n) {
     memcpy(b.p + dta_at, &dta2, 4);
     memcpy(b.p + gfx_at, &gfx2, 4);
     int32_t th = 0, th2 = 0, gg = 0, gg2 = 0;
-    if (tex) {   // TOTK_TEX_HEAP_EXTRA_MB: the world texture heap and its parent grow by the same amount
+    if (tex) {   // RFA_TEX_HEAP_EXTRA_MB: the world texture heap and its parent grow by the same amount
         static const char parent[] = "\xe3\x82\xb2\xe3\x83\xbc\xe3\x83\xa0\xe3\x82\xb0\xe3\x83\xa9\xe3\x83\x95"
                                      "\xe3\x82\xa3\xe3\x83\x83\xe3\x82\xaf\xe3\x82\xb9";   // ゲームグラフィックス
         size_t th_at = heap_size_field(&b, heaps, "TextureHeap"), gg_at = heap_size_field(&b, heaps, parent);
@@ -465,7 +465,7 @@ int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n) {
             memcpy(b.p + th_at, &th2, 4);
             memcpy(b.p + gg_at, &gg2, 4);
         } else {
-            rt_log("resolution: the HeapDef table has no TextureHeap sizes; TOTK_TEX_HEAP_EXTRA_MB left out");
+            rt_log("resolution: the HeapDef table has no TextureHeap sizes; RFA_TEX_HEAP_EXTRA_MB left out");
             tex = 0;
             if (!extra) {
                 free(b.p);
@@ -480,7 +480,7 @@ int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n) {
             memcpy(&g, b.p + at, 4);
             g2 = g + (int32_t)grass;
             memcpy(b.p + at, &g2, 4);
-            rt_log("resolution: HeapDef grass heap %d -> %d KiB (TOTK_GRASS_RANGE)", g, g2);
+            rt_log("resolution: HeapDef grass heap %d -> %d KiB (RFA_GRASS_RANGE)", g, g2);
         } else
             rt_log("resolution: the HeapDef table has no grass heap; grass_range may run out of grass memory");
     }
@@ -498,7 +498,7 @@ int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n) {
         rt_log("resolution: HeapDef DynamicTextureAllocatorMem %d -> %d KiB, Graphics %d -> %d KiB", dta, dta2, gfx,
                gfx2);
     if (tex)
-        rt_log("resolution: HeapDef TextureHeap %d -> %d KiB and its parent %d -> %d KiB (TOTK_TEX_HEAP_EXTRA_MB or a "
+        rt_log("resolution: HeapDef TextureHeap %d -> %d KiB and its parent %d -> %d KiB (RFA_TEX_HEAP_EXTRA_MB or a "
                "mod's HeapDef)", th, th2, gg, gg2);
     return 1;
 }
@@ -510,7 +510,7 @@ void res_heapdef_served(void) { R.heapdef_ok = 1; }
 // A fixed size (the shadow set, recomp/patches-v121.txt) keeps them still and sharper. Page +92.
 static void shadow_init(uint8_t *page) {
     if (!R.shadow) {
-        rt_log("resolution: sun shadow map sized by the game (TOTK_SHADOW_RES=game)");
+        rt_log("resolution: sun shadow map sized by the game (RFA_SHADOW_RES=game)");
         return;
     }
     int set = rt_patch_set("shadow");
@@ -521,19 +521,19 @@ static void shadow_init(uint8_t *page) {
     int32_t n = (int32_t)R.shadow;
     memcpy(page + 92, &n, 4);
     rt_patch_switch(set, 1);
-    rt_log("resolution: sun shadow map %ux%u (TOTK_SHADOW_RES)", R.shadow, R.shadow);
+    rt_log("resolution: sun shadow map %ux%u (RFA_SHADOW_RES)", R.shadow, R.shadow);
 }
 
 // ---- start: the patch page and the sets
 static uint64_t pack(unsigned w, unsigned h) { return (uint64_t)h << 32 | w; }
 
-// TOTK_SHADOW_RANGE (percent, 50 to 400; 100 = the game's): the sun's shadow cascades end at 20, 40, 80 and 160 m by
+// RFA_SHADOW_RANGE (percent, 50 to 400; 100 = the game's): the sun's shadow cascades end at 20, 40, 80 and 160 m by
 // the depth shadow parameters' defaults; in the field the shadow controller computes the boundaries from the camera
 // each frame instead. Other values multiply the boundaries through the cascade patch set (recomp/patches-v143.txt and
 // patches-v121.txt; the controller's sites take page +64 over 20 as the factor), so the sharp first cascade reaches further and the visible steps between cascades move away from the player, at the cost of shadow
-// texels per metre (TOTK_SHADOW_SCALE pays that back).
+// texels per metre (RFA_SHADOW_SCALE pays that back).
 static void res_shadow_range(void) {
-    int pct = cfg_int("TOTK_SHADOW_RANGE"), set = rt_patch_set("cascade");
+    int pct = cfg_int("RFA_SHADOW_RANGE"), set = rt_patch_set("cascade");
     if (pct == 100) return;
     if (set < 0) {
         rt_log("resolution: the generated C has no cascade patch set; shadow_range stays 100");
@@ -561,7 +561,7 @@ static void res_grass_range(void) {
     memcpy(page + 136, t, sizeof t);
     memcpy(page + 144, &half, sizeof half);
     rt_patch_switch(set, 1);
-    rt_log("resolution: grass map %g m, textures %ux%u and %ux%u (TOTK_GRASS_RANGE=%d)", f[0], t[0], t[0], t[1], t[1],
+    rt_log("resolution: grass map %g m, textures %ux%u and %ux%u (RFA_GRASS_RANGE=%d)", f[0], t[0], t[0], t[1], t[1],
            pct);
 }
 
@@ -643,7 +643,7 @@ int res_wants_wide_overlay(const unsigned out[2]) {
     return !res_is_16x9(out[0], out[1]) && rt_patch_set("aspect") >= 0;
 }
 
-// Field of view (TOTK_FOV, percent of the game's own, 70..140, live): the camera's vertical view angle times the factor
+// Field of view (RFA_FOV, percent of the game's own, 70..140, live): the camera's vertical view angle times the factor
 // on page +60 (recomp/patches-v110.txt, patches-v121.txt and patches-v143.txt, set fov). The horizontal angle follows
 // through the aspect ratio. 100 switches the set off, so the camera code is the game's own. Runs on a settings change
 // (gfx_present.c window_settings_live), the first time at the first present.
@@ -652,12 +652,12 @@ int res_wants_wide_overlay(const unsigned out[2]) {
 void res_fov_live(void) {
     static int set = -2, shown = 100;
     if (set == -2) set = rt_patch_set("fov");
-    int pct = cfg_int("TOTK_FOV");
+    int pct = cfg_int("RFA_FOV");
     pct = pct < FOV_MIN ? FOV_MIN : pct > FOV_MAX ? FOV_MAX : pct;
     if (pct == shown) return;
     shown = pct;
     if (set < 0) {
-        rt_log("resolution: this game version has no field-of-view patch; TOTK_FOV=%d does nothing", pct);
+        rt_log("resolution: this game version has no field-of-view patch; RFA_FOV=%d does nothing", pct);
         return;
     }
     float k = pct / 100.0f;
@@ -666,7 +666,7 @@ void res_fov_live(void) {
     rt_log("resolution: field of view %d%% of the game's", pct);
 }
 
-// TOTK_DYNAMIC_RES = 0 holds the game's dynamic resolution at 100 % (patches-v110.txt, patches-v121.txt and patches-v143.txt,
+// RFA_DYNAMIC_RES = 0 holds the game's dynamic resolution at 100 % (patches-v110.txt, patches-v121.txt and patches-v143.txt,
 // set fixres), so the scene renders at the size render_scale chose. The game picks its tier (100, 90 or 80 %) mostly
 // from a fixed cost model made for the Switch: one term grows with the object counts, one with (scene width / 1600)
 // squared. The GPU time it also measures (two NVN report timestamps, a frame apart) only lowers that prediction when the
@@ -684,7 +684,7 @@ void res_dynres_live(void) {
     static int set = -2, shown = -1;
     if (set == -2) set = rt_patch_set("fixres");
     int fsr = vk_upscaler_on() && vk_upscaler_engine() == UPSCALER_FSR3;
-    int dyn = cfg_bool("TOTK_DYNAMIC_RES") && !fsr;
+    int dyn = cfg_bool("RFA_DYNAMIC_RES") && !fsr;
     int state = dyn | fsr << 1;
     if (state == shown) return;
     shown = state;
@@ -709,7 +709,7 @@ void res_asked(unsigned out[2]) {
     out[0] = R.aw, out[1] = R.ah;
 }
 
-// A TOTK_DLSS change while the game runs (vk_dlaa.c, at a present): the new scene size goes to the patch page, where
+// A RFA_DLSS change while the game runs (vk_dlaa.c, at a present): the new scene size goes to the patch page, where
 // the game reads it when it sets its render size (main+0x585e48). 1.4.3 does that once, at start: its renderer setup
 // (main+0x7000e67028) calls main+0x585bd0(renderer, force), which picks the console mode's sizes and flags the render
 // targets for re-creation. The setup call is caught through the function-entry hook (res_fn_hit, on only until then),

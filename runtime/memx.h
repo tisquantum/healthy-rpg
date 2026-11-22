@@ -1,4 +1,4 @@
-// Inline equality compares and copies for the replay's per-draw paths (TOTK_MEMX=0|1|check, default 1).
+// Inline equality compares and copies for the replay's per-draw paths (RFA_MEMX=0|1|check, default 1).
 // ucrtbase's memcmp walks 8 bytes a step with a call around it, and the replay compares and copies a few hundred
 // bytes at a time thousands of times a frame (pipeline states, shader answers, descriptor signatures): MX_EQ and
 // MX_CPY do the same work with 32-byte loads in the caller, so a constant size unrolls and a variable one loops

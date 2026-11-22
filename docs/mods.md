@@ -1,13 +1,13 @@
 # Mods
 
-TotK Recomp loads the mods players make for the Switch emulators (Ryujinx, yuzu and its forks): texture and model
+Ring Fit Recomp loads the mods players make for the Switch emulators (Ryujinx, yuzu and its forks): texture and model
 packs, gameplay and text changes from GameBanana and similar sites, TKMM's merged output, code patches (`.ips`,
 `.pchtxt`) and Atmosphère cheat files. No mod or cheat file ships with the port.
 
 ## Install a mod
 
 1. Open the settings menu (F1, Esc, or Minus and Plus together on a controller), go to the Mods tab and choose
-   **Open mods folder**. That is the `mods` folder next to `totk.exe`; the menu creates it when it is missing.
+   **Open mods folder**. That is the `mods` folder next to `ringfit.exe`; the menu creates it when it is missing.
 2. Make one folder per mod in it and unpack the mod's archive into that folder. The mod's own folders (`romfs`,
    `exefs`, `cheats`) must sit directly inside the mod's folder:
 
@@ -40,10 +40,10 @@ The order decides every conflict, as in PC mod managers: when two mods change th
 game's data or the same instruction of the game's code, the higher one wins. Moving a mod and restarting is enough; the
 game is not rebuilt for it. Each row lists what the mod wins and loses, by mod: "3 of its files come from X, which is
 higher in the list", "It overrides 2 code patch sites of Y, which is lower in the list", and the same for game data.
-`logs\totk.log` has the same as `mods: X: overrides Y at 2 code sites` and `mods: Y: 2 code sites overridden by X`, and
+`logs\ringfit.log` has the same as `mods: X: overrides Y at 2 code sites` and `mods: Y: 2 code sites overridden by X`, and
 one line per contested code site.
 
-The menu saves the order and the switches in `totk.ini`, under `[mods]`, by folder name: `mods_order`,
+The menu saves the order and the switches in `ringfit.ini`, under `[mods]`, by folder name: `mods_order`,
 `mods_disabled` and `mods_no_code`. A folder the list does not name yet, such as a new or renamed one, goes below the
 named ones.
 
@@ -73,7 +73,7 @@ log line `RomFS: resource size table: ...` says how many entries were raised and
 
 A mod with `.ips` or `.pchtxt` files patches the game's code. A patch is for one game update: an `.ips` file is named
 after the build id of the update's code, a `.pchtxt` file names it on its `@nsobid` line. The game's code is compiled
-ahead of time, so these patches are built into `totk.exe`:
+ahead of time, so these patches are built into `ringfit.exe`:
 
 1. The first start after such a mod is added closes the game and opens the setup's rebuild window. The rebuild takes
    a few minutes (the shaders stay prepared), then the game starts again. Saves and settings are kept.
@@ -84,7 +84,7 @@ The rebuild runs from `build-kit` in the game folder, which the setup put there:
 and the game folder moved. After a move, a game with a code plugin mod rebuilds once at its next start. A game
 installed by an older setup (no `build-kit` in its folder) still rebuilds from that setup folder until a newer
 setup runs once on it.
-`mods_rebuild = off` under `[mods]` in `totk.ini` turns the automatic rebuild off.
+`mods_rebuild = off` under `[mods]` in `ringfit.ini` turns the automatic rebuild off.
 
 A code patch over one of the port's own patches (the 60 FPS patch, the resolution patch and the other entries under
 **Built into the port**) turns that built-in patch off while the mod is on. The mod's row names it.
@@ -103,11 +103,11 @@ as with files.
 Some mods ship their own Switch code as an exlaunch plugin: a file `exefs\subsdk<N>` (The Second Quest's MSFix, Full
 Inventory Expansion's sort fixer, Quick Weapon Durability). On the Switch the plugin starts with the game and
 redirects some of the game's instructions into its own code. The port does the same with the plugin's code compiled
-ahead of time, after the design in [#845](https://github.com/valentderah/totk-pc-recomp/issues/845) by itaskaev2:
+ahead of time, after the design in [#845](https://github.com/valentderah/ringfit-pc-recomp/issues/845) by itaskaev2:
 
 1. The rebuild (the same one as for code patches above) compiles the plugins with the game, then starts the game's
-   code in a service mode that runs only one plugin's start-up (`totk.exe --plugin-init`), twice per plugin, and
-   records which instructions it redirects. Each redirect becomes a code site of the mod, built into `totk.exe`. Each
+   code in a service mode that runs only one plugin's start-up (`ringfit.exe --plugin-init`), twice per plugin, and
+   records which instructions it redirects. Each redirect becomes a code site of the mod, built into `ringfit.exe`. Each
    plugin is judged on its own: one that is refused, or whose start-up crashes or never returns, stays off with its
    reason, and the other plugins are built in.
 2. At every start each plugin's start-up runs again, before the game's own start-up code, in the same setting: it
@@ -131,7 +131,7 @@ row then says **Its plugin ... cannot run in the port** with the reason, and the
 code** uses the rest of it, including its other plugins that were built in. UltraCam stays refused: it hooks the graphics API,
 reads input and opens sockets.
 
-`plugin_trace = 1` in `totk.ini` logs the first call into each of a plugin's hooks (`plugins: hook entry ... reached`).
+`plugin_trace = 1` in `ringfit.ini` logs the first call into each of a plugin's hooks (`plugins: hook entry ... reached`).
 
 ## Cheats
 
@@ -156,7 +156,7 @@ stream into must grow. Such a pack grows it in its own `System/HeapSize/Product.
 the emulators' 8 GB memory option. The port reads that file at start: the texture heap and the game's memory pool grow
 by the pack's amount, and the game gets the port's own heap table with that growth (the log says
 `resolution: mod <name> ships a HeapDef with TextureHeap ...`). Nothing needs to be set. For a pack without such a file
-that still loops the panic Blood Moon, set `tex_heap_extra_mb` under `[mods]` in `totk.ini` (0 to 4096 MiB).
+that still loops the panic Blood Moon, set `tex_heap_extra_mb` under `[mods]` in `ringfit.ini` (0 to 4096 MiB).
 
 Tested: **HDPacks.com Tears of the Kingdom 4K Texture Pack v1.0** (`4kTextures`, 10,407 textures, 6.5 GB) on game 1.4.3
 and 1.2.1, RTX 4080 SUPER: it loads into the game from a save and runs at the same frame rate, with about 3.3 GB more of
@@ -183,7 +183,7 @@ A mod never stops the game from starting. Whatever the port cannot use is left o
 
 1. Switch the newest mod off on the Mods tab and restart. If the problem goes away, check that the mod is made for your
    game update and does not fight another mod over the same files.
-2. `logs\totk.log` next to `totk.exe` names every mod at the start (lines starting with `mods:`), the cheats
+2. `logs\ringfit.log` next to `ringfit.exe` names every mod at the start (lines starting with `mods:`), the cheats
    (`cheats:`) and the resource size table (`RomFS: resource size table:`). Open log folder on the Advanced tab of
    the menu shows the logs.
-3. When reporting a problem, attach `totk.log` and list your mods with the links you downloaded them from.
+3. When reporting a problem, attach `ringfit.log` and list your mods with the links you downloaded them from.

@@ -1,11 +1,11 @@
-// Player mods (mods.c): one folder per mod under mods/ next to totk.exe (TOTK_MODS_DIR), unpacked as emulators take
+// Player mods (mods.c): one folder per mod under mods/ next to ringfit.exe (RFA_MODS_DIR), unpacked as emulators take
 // them: <mod>/romfs, <mod>/exefs and <mod>/cheats, the Atmosphere layout (atmosphere/contents/<title id>/romfs,
 // atmosphere/exefs_patches/<name>/*.ips) or TKMM's merged output (romfs or romfslite, exefs, cheats). ExeFS patch
 // files (.ips, .pchtxt) for the game's main are patch sets the setup builds into the game (tools/exefs_patches.py),
 // switched with their mod (mods_exefs_switch), and data writes stored into main before the game runs (mods_exefs_data).
 // The list is scanned once at start (romfs.c overlay_init);
-// its order and switches live in totk.ini [mods] (TOTK_MODS_ORDER: names top first, separated by '|';
-// TOTK_MODS_DISABLED: names switched off; TOTK_MODS_NO_CODE: names used without their code part). The top mod wins
+// its order and switches live in ringfit.ini [mods] (RFA_MODS_ORDER: names top first, separated by '|';
+// RFA_MODS_DISABLED: names switched off; RFA_MODS_NO_CODE: names used without their code part). The top mod wins
 // whatever two mods change: a file, bytes of main's data, a code site (patches.c rt_patch_picks); the conflict table
 // (mods_conflict_at) records who won over whom, for the menu and the log.
 #pragma once
@@ -34,8 +34,8 @@ typedef struct {
     char cheats[2048];     // UTF-8 path of its cheats folder; "" none
     int kind, enabled;     // kind: MOD_SUBSDK for any code module
     int id;                // its place in the scan: names it in the conflict table, whatever the menu moves
-    int no_code;           // its switch "use without its code" (TOTK_MODS_NO_CODE)
-    int without_code;      // the scan's: no_code or TOTK_MODS_WITHOUT_CODE (every mod); the code parts it cannot run
+    int no_code;           // its switch "use without its code" (RFA_MODS_NO_CODE)
+    int without_code;      // the scan's: no_code or RFA_MODS_WITHOUT_CODE (every mod); the code parts it cannot run
                            // (code modules, unsupported ExeFS patch files) are left out and the rest is used
     char code[64];         // its code modules in exefs ("subsdk9", "main, subsdk9"): never loaded
     uint32_t unsupported;  // its ExeFS patch files the port cannot apply (the first one's reason in note)
@@ -80,13 +80,13 @@ void mods_scan(void);              // once; later calls return at once
 // Every switched-on mod folder's RomFS root, without the rest of the scan (no ExeFS checks, no order): for mem_init,
 // which runs before the paths mods_scan needs are set (resolution.c mod_tex_heap_kib). cb gets the name and root.
 void mods_peek_romfs(void (*cb)(const char *name, const char *romfs, void *ctx), void *ctx);
-const char *mods_dir(void);        // the folder scanned (default: <dir of totk.exe>/mods)
+const char *mods_dir(void);        // the folder scanned (default: <dir of ringfit.exe>/mods)
 int mods_count(void);
 ModInfo *mods_at(int i);           // 0 = top of the order; NULL out of range
-// Menu edits (present path). They change the list mods_at shows and write TOTK_MODS_ORDER / TOTK_MODS_DISABLED with
+// Menu edits (present path). They change the list mods_at shows and write RFA_MODS_ORDER / RFA_MODS_DISABLED with
 // cfg_set; romfs.c used the start state, so they apply at the next start.
 void mods_set_enabled(int i, int on);
-void mods_set_no_code(int i, int on);   // "use without its code" (TOTK_MODS_NO_CODE)
+void mods_set_no_code(int i, int on);   // "use without its code" (RFA_MODS_NO_CODE)
 void mods_move(int i, int delta);  // -1 up, +1 down; nothing at the ends
 int mods_changed(void);            // 1 when the order or a switch differs from the start
 // After ldr_load and rt_patches_init, before any game code: the patch sets of the enabled mods' ExeFS patches on and

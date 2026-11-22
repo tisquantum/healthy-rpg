@@ -202,7 +202,7 @@ int input_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res) {
         if (LOWORD(l) == HTCLIENT) {
             // pointer_image = 1: the pointer of cursor_art.c in place of the window class's arrow (0, the default:
             // the arrow, left to DefWindowProc)
-            HCURSOR c = cur_captured || !cfg_bool("TOTK_POINTER_IMAGE") ? NULL : art_cursor(h);
+            HCURSOR c = cur_captured || !cfg_bool("RFA_POINTER_IMAGE") ? NULL : art_cursor(h);
             if (cur_captured || c) { SetCursor(c); *res = TRUE; return 1; }
         }
         break;

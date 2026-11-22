@@ -21,7 +21,7 @@
 // the anchor is driven. When no driven component has been updated for LOST_NS (a load replaced them) the next one
 // away from the default anchors again; the free camera keeps its own position.
 //
-// Input (runtime/input.c freecam_gate): TOTK_FREECAM_PAD or TOTK_FREECAM_KEY steps it off, move, lock and off again
+// Input (runtime/input.c freecam_gate): RFA_FREECAM_PAD or RFA_FREECAM_KEY steps it off, move, lock and off again
 // (both none by default, so the player opts in). While it moves the game gets no input; the left stick flies along the
 // view and to the side, ZR and ZL straight up and down, the right stick and the mouse turn, and each press of L or R
 // halves or doubles the speed. Keys work through their bindings: the keys' sticks, and the keys bound to ZL, ZR, L and

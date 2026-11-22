@@ -3,24 +3,24 @@
 // Read-only game RomFS backed by the player's extracted image.
 //
 // Input: <romfs>/romfs.bin (rt_config()->romfs), whose six IVFC levels and SHA-256 tools/extract.py verified, and
-// romfs-index.bin next to totk.exe (TOTK_ROMFS_INDEX overrides), which tools/romfs_index.py wrote together with
+// romfs-index.bin next to ringfit.exe (RFA_ROMFS_INDEX overrides), which tools/romfs_index.py wrote together with
 // romfs_config.h. fs_init checks the index's SHA-256 and layout and the image size. The full 17 GB hash runs only with
-// TOTK_ROMFS_VERIFY=full; a proof file (.romfs-verified-v1 next to the index, or in TOTK_ROMFS_PROOF_DIR) keyed by
-// the file's volume, file id, size and times skips it on later starts, TOTK_ROMFS_VERIFY=force ignores the proof.
+// RFA_ROMFS_VERIFY=full; a proof file (.romfs-verified-v1 next to the index, or in RFA_ROMFS_PROOF_DIR) keyed by
+// the file's volume, file id, size and times skips it on later starts, RFA_ROMFS_VERIFY=force ignores the proof.
 //
 // Reads are positional (platform.h plat_file_pread), so threads read the image in parallel without a file-pointer
-// lock. TOTK_ROMFS_MMAP=1 maps the image instead.
+// lock. RFA_ROMFS_MMAP=1 maps the image instead.
 //
 // Overlays: files listed in a directory's manifest.tsv are served in place of the originals. Each line names a RomFS
 // path, the overlay's size and SHA-256 and the original's SHA-256 ("-" adds a file the RomFS lacks; it is numbered
-// after the RomFS's own files, file_count + k in path order). The directories, in this order: TOTK_ROMFS_PATCHES and
-// TOTK_ROMFS_MODS; unset or "0" = none. A missing path, a size or hash mismatch or a changed original stops the start.
+// after the RomFS's own files, file_count + k in path order). The directories, in this order: RFA_ROMFS_PATCHES and
+// RFA_ROMFS_MODS; unset or "0" = none. A missing path, a size or hash mismatch or a changed original stops the start.
 // An overlay file is opened when the game opens it; its identity (volume, file id, size, last write) is kept from the
 // start check, and an open that finds another file there stops the game.
 //
 // Player mods (mods.c): the files under each enabled mod's RomFS root are overlays too, checked by identity only (no
 // hash, no manifest). A path several overlays give is served by one: a player mod higher in the order beats a lower
-// one, any player mod beats the TOTK_ROMFS_MODS manifest, which beats romfs-patches (overlay_contest). A mod path that
+// one, any player mod beats the RFA_ROMFS_MODS manifest, which beats romfs-patches (overlay_contest). A mod path that
 // matches a RomFS path only without case is served under the RomFS spelling.
 //
 // The resource size table: with a player mod enabled, the game's table is rebuilt at start with the tables the mods
@@ -54,7 +54,7 @@ typedef struct { uint64_t offset, size; uint32_t name, len; } Entry;
 _Static_assert(sizeof(Entry) == 24, "index entry layout");
 
 typedef struct { uint32_t volume, pad; uint64_t file_id, size, write_time, create_time; } Identity;   // no padding
-// prio: which overlay serves a path two of them give (the higher); romfs-patches 0, the TOTK_ROMFS_MODS manifest 1, a
+// prio: which overlay serves a path two of them give (the higher); romfs-patches 0, the RFA_ROMFS_MODS manifest 1, a
 // player mod 2 + its distance from the bottom of the order. mod: its index in mods_at + 1, 0 for any other overlay.
 typedef struct { uint64_t index, size; char *path, *name; Identity id; int prio, mod; } Overlay;
 
@@ -139,9 +139,9 @@ static void sha_range(PlatFile *f, uint64_t offset, uint64_t size, char hex[65],
 typedef struct { char magic[16], sha256[65]; uint8_t pad[7]; Identity id; } RomfsProof;
 
 static void verify_image(const char *dir) {
-    const char *mode = cfg_get("TOTK_ROMFS_VERIFY");
+    const char *mode = cfg_get("RFA_ROMFS_VERIFY");
     if (!mode || (strcmp(mode, "full") && strcmp(mode, "force"))) return;
-    const char *pdir = cfg_get("TOTK_ROMFS_PROOF_DIR");
+    const char *pdir = cfg_get("RFA_ROMFS_PROOF_DIR");
     if (pdir && *pdir) dir = pdir;
     RomfsProof want = {0}, saved;
     memcpy(want.magic, "TOTKRFS-PROOF-1", 16);
@@ -224,7 +224,7 @@ static uint32_t overlay_slot(uint64_t i) {
 // ---- overlays
 // Loads and checks one overlay folder. A failed check stops the game, except with optional set (the Xbox prompts
 // folder): the folder is dropped, the reason logged, and 0 returned. Returns 1 when the folder is loaded or has no
-// manifest. prio: the Overlay field (0 for the port's own folders, 1 for the TOTK_ROMFS_MODS manifest).
+// manifest. prio: the Overlay field (0 for the port's own folders, 1 for the RFA_ROMFS_MODS manifest).
 static int overlay_load(const char *dir, int optional, int prio) {
 #define BAD(...) do { if (!optional) rt_fatal(__VA_ARGS__); rt_log(__VA_ARGS__); goto bad; } while (0)
     char path[2100];
@@ -761,7 +761,7 @@ static int restbl_packs(Restbl *out, const Restbl *base, int *packs, int *lines)
     return raised;
 }
 
-// With a player mod (or the TOTK_ROMFS_MODS manifest) serving files: the game's table with every shipped table of this
+// With a player mod (or the RFA_ROMFS_MODS manifest) serving files: the game's table with every shipped table of this
 // version merged in (an entry larger than the game's wins), the entries a mod's table for another version gives for
 // that mod's files, and each served mod file's entry raised to what its size needs (restbl_grow for a file the game
 // has, restbl_estimate for an added one), the members of the packs mods serve too (restbl_packs). Never lowers the
@@ -858,7 +858,7 @@ static void restbl_overlay(void) {
                members, packs, (now_s() - t0) * 1000);
 }
 
-// The HeapDef table a bigger game resolution or TOTK_TEX_HEAP_EXTRA_MB needs (resolution.c): its texture heaps and
+// The HeapDef table a bigger game resolution or RFA_TEX_HEAP_EXTRA_MB needs (resolution.c): its texture heaps and
 // their parents grow. The base is an overlay that replaces the table (a mod's heap sizes stay), else the RomFS
 // original; the grown table is written to <profile>/resolution/ and served in the base's place. A served mod table
 // whose own TextureHeap is grown (an HD texture pack's, resolution.c res_heapdef_tex_grown) is not the base: its
@@ -912,7 +912,7 @@ static void heapdef_overlay(void) {
     if (ok && serve_generated(HEAPDEF, base, out, out_n, "resolution", "grown heaps", keeps)) res_heapdef_served();
 }
 
-// The player camera's pack with its stick speeds multiplied by TOTK_STICK_SENS (camera_speed.c). The base is an
+// The player camera's pack with its stick speeds multiplied by RFA_STICK_SENS (camera_speed.c). The base is an
 // overlay that replaces the pack (a mod's camera stays), else the RomFS original; the dictionary is the RomFS's own.
 #define CAMPACK "Pack/Actor/PlayerCamera.pack.zs"
 static void camera_overlay(void) {
@@ -976,7 +976,7 @@ static void overlay_drop(size_t a, size_t b) {
 static const char *hud_suffix(unsigned w, unsigned h) {
     unsigned shape[2] = {w, h};
     cfg_shape_size(w, h, shape);
-    const char *value = cfg_value("TOTK_HUD_WIDTH");
+    const char *value = cfg_value("RFA_HUD_WIDTH");
     double cap = !strcmp(value, "21:9") ? 21.0 / 9 : !strcmp(value, "16:9") ? 16.0 / 9 : 0;
     return cap && shape[1] && cap < (double)shape[0] / shape[1] * 0.99
                ? (cap > 2 ? "-hud21x9" : "-hud16x9") : "";
@@ -1010,7 +1010,7 @@ static int selected_shape(const char *base, const char *prefix, unsigned w, unsi
 }
 
 static void overlay_init(void) {
-    // TOTK_ROMFS_PATCHES unset: romfs-patches next to romfs-index.bin if it has a manifest (tools/make_romfs_patches.py).
+    // RFA_ROMFS_PATCHES unset: romfs-patches next to romfs-index.bin if it has a manifest (tools/make_romfs_patches.py).
     // A game resolution that is not 16:9 takes romfs-patches-<w>x<h> instead when it is there (shaped_name: the exact
     // size, else the folder of its shape): the same overlay with the UI laid out for that shape
     // (make_romfs_patches.py --aspect), when the game version has the camera aspect patch the layout goes with
@@ -1022,11 +1022,11 @@ static void overlay_init(void) {
     // romfs-patches as a whole. At a game resolution of another shape the prompts come from <folder>-<w>x<h>
     // (make_romfs_patches.py --prompts <style> --aspect): it carries that shape's UI layout too, so it replaces
     // romfs-patches-<w>x<h> as the folder replaces romfs-patches. Without it the Switch prompts stay with the shape's
-    // layout. So they do when a RomFS mod (the TOTK_ROMFS_MODS manifest or a player mod) replaces one of the prompts'
+    // layout. So they do when a RomFS mod (the RFA_ROMFS_MODS manifest or a player mod) replaces one of the prompts'
     // fonts: romfs-patches loads in their place, so the mod's file is not served beside prompts files made for the
     // game's own. A mod's resource size table is no clash: restbl_overlay merges it with the prompts' one.
     char def[2100], path[2100];
-    const char *patches = cfg_get("TOTK_ROMFS_PATCHES"), *mods = cfg_get("TOTK_ROMFS_MODS");
+    const char *patches = cfg_get("RFA_ROMFS_PATCHES"), *mods = cfg_get("RFA_ROMFS_MODS");
     int wide = 0;
     unsigned out[2];
     res_wanted(out);
@@ -1042,7 +1042,7 @@ static void overlay_init(void) {
             if (*suffix && !ends_with(name, suffix))
                 rt_log("RomFS overlay: the selected HUD layout is missing; using the full HUD (an install makes it "
                        "in the background below; a source build: tools/make_romfs_patches.py --aspect %ux%u --hud %s)",
-                       shape[0], shape[1], cfg_value("TOTK_HUD_WIDTH"));
+                       shape[0], shape[1], cfg_value("RFA_HUD_WIDTH"));
         } else {
             rt_log("RomFS overlay: no %s for this game resolution, the UI keeps its 16:9 layout (run the setup again, "
                    "or tools/make_romfs_patches.py --aspect %ux%u)", name, shape[0], shape[1]);
@@ -1065,8 +1065,8 @@ static void overlay_init(void) {
         prompts_folders[i].ready =
             snprintf(path, sizeof path, "%s/%s/manifest.tsv", index_dir, dir) < (int)sizeof path && plat_file_exists(path);
     }
-    const char *layout = cfg_value("TOTK_PAD_LAYOUT");
-    int pick = input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout);
+    const char *layout = cfg_value("RFA_PAD_LAYOUT");
+    int pick = input_prompts_pick(cfg_get("RFA_PROMPTS"), layout);
     const char *style = pick == PROMPTS_PC            ? "keyboard and mouse"
                         : pick == PROMPTS_PLAYSTATION ? "PlayStation"
                                                       : "Xbox";
@@ -1102,7 +1102,7 @@ static void overlay_init(void) {
                      "--aspect %ux%u)", wanted_dir, prompts_wanted + strlen("romfs-patches-"), shape[0], shape[1]);
         else
             snprintf(why, sizeof why, "%s", prompts_off == ROMFS_PROMPTS_PATCHES
-                                                ? "TOTK_ROMFS_PATCHES is set"
+                                                ? "RFA_ROMFS_PATCHES is set"
                                                 : "their folder has no manifest.tsv (run the setup again)");
         rt_log("RomFS overlay: prompts = %s, but %s; Switch prompts stay",
                pick == PROMPTS_PC ? "pc" : pick == PROMPTS_PLAYSTATION ? "playstation" : "xbox", why);
@@ -1112,7 +1112,7 @@ static void overlay_init(void) {
     // the game (romfs_folders_prepare). The size is the one output_res asks for: without its shape's layout the game
     // draws 16:9 this time (resolution.c shape_fallback). Without an output_res it is the display's shape, which the
     // default keeps only while that shape has the prompts' folder (cfg.c cfg_screen_size). Nothing with
-    // TOTK_ROMFS_PATCHES set; a source build has no build-cache/rebuild.txt and keeps the lines above.
+    // RFA_ROMFS_PATCHES set; a source build has no build-cache/rebuild.txt and keeps the lines above.
     unsigned asked[2];
     if (!cfg_screen_size(asked)) res_asked(asked);
     romfs_folders_prepare(asked[0], asked[1], prompts_wanted);
@@ -1151,9 +1151,9 @@ static void overlay_init(void) {
 }
 
 // ---- start
-// romfs-index.bin next to totk.exe, or TOTK_ROMFS_INDEX.
+// romfs-index.bin next to ringfit.exe, or RFA_ROMFS_INDEX.
 static void index_path(char *out, size_t cap) {
-    const char *e = cfg_get("TOTK_ROMFS_INDEX");
+    const char *e = cfg_get("RFA_ROMFS_INDEX");
     if (e && *e) {
         need(snprintf(out, cap, "%s", e) < (int)cap, "index path");
         return;
@@ -1239,7 +1239,7 @@ static int plain_folder_ready(const char *folder) {
 
 int romfs_folders_missing(unsigned w, unsigned h, const char *prompts_folder) {
     unsigned out[2] = {w, h};
-    if (cfg_get("TOTK_ROMFS_PATCHES")) return 0;
+    if (cfg_get("RFA_ROMFS_PATCHES")) return 0;
     int need = prompts_folder && !plain_folder_ready(prompts_folder) ? ROMFS_NEED_PROMPTS : 0;
     if (!res_wants_wide_overlay(out)) return need;
     if (!shaped_folder_ready("romfs-patches", w, h, 0)) need |= ROMFS_NEED_LAYOUT;
@@ -1299,11 +1299,11 @@ int romfs_folders_prepare(unsigned w, unsigned h, const char *prompts_folder) {
     snprintf(size, sizeof size, "%ux%u", s[0], s[1]);
     snprintf(version, sizeof version, "v%d", rt_game_version);
     snprintf(romfs, sizeof romfs, "%s/romfs", dir);
-    const char *suffix = shaped ? hud_suffix(w, h) : "", *hud = *suffix ? cfg_value("TOTK_HUD_WIDTH") : "full";
+    const char *suffix = shaped ? hud_suffix(w, h) : "", *hud = *suffix ? cfg_value("RFA_HUD_WIDTH") : "full";
     const char *style = prompts_folder ? prompts_folder + strlen("romfs-patches-") : NULL;
-    // The keyboard and mouse prompts are drawn from totk.ini's bind_ lines, as the setup's PcPrompts and Shapes steps
+    // The keyboard and mouse prompts are drawn from ringfit.ini's bind_ lines, as the setup's PcPrompts and Shapes steps
     // draw them (installer/steps.py pc_binds); a file without such lines gives the keyboard defaults.
-    snprintf(binds, sizeof binds, "%s/totk.ini", dir);
+    snprintf(binds, sizeof binds, "%s/ringfit.ini", dir);
     int pc = style && !strcmp(style, "pc") && plat_file_exists(binds);
     static const int order[3] = {ROMFS_NEED_PROMPTS, ROMFS_NEED_LAYOUT, ROMFS_NEED_SHAPED_PROMPTS};
     int started = 0, failed = 0;
@@ -1347,7 +1347,7 @@ static void load_index(void) {
     else strcpy(index_dir, ".");
     uint64_t sz = 0;
     index_bytes = plat_file_read(path, &sz);
-    if (!index_bytes) rt_fatal("RomFS index %s missing (tools/build_game.py writes it next to totk.exe)", path);
+    if (!index_bytes) rt_fatal("RomFS index %s missing (tools/build_game.py writes it next to ringfit.exe)", path);
     need(sz >= 24 && sz < (128 << 20), "index size");
     index_size = (size_t)sz;
     uint8_t d[32];
@@ -1357,7 +1357,7 @@ static void load_index(void) {
     if (strcmp(hex, ROMFS_INDEX_SHA256))
         rt_fatal("RomFS index %s has SHA-256 %s, this build expects %s (rebuild with tools/build_game.py)", path, hex,
                  ROMFS_INDEX_SHA256);
-    need(!memcmp(index_bytes, "TOTKRFS1", 8), "index format");
+    need(!memcmp(index_bytes, "RFARFS01", 8), "index format");
     memcpy(&file_count, index_bytes + 8, 8);
     memcpy(&strings_offset, index_bytes + 16, 8);
     need(file_count == ROMFS_FILE_COUNT && file_count < 1000000 && strings_offset == 24 + file_count * 24 &&
@@ -1386,7 +1386,7 @@ static void init_once(void *param) {
     const char *dir = rt_config()->romfs;
     need(snprintf(image_file, sizeof image_file, "%s/romfs.bin", dir) < (int)sizeof image_file, "image path");
     image = open_read(image_file);
-    if (!image) rt_fatal("RomFS image %s missing; put romfs.bin into the romfs folder next to totk or set TOTK_ROMFS",
+    if (!image) rt_fatal("RomFS image %s missing; put romfs.bin into the romfs folder next to ringfit or set RFA_ROMFS",
                          image_file);
     PlatFileId sz;
     need(plat_file_id(image, &sz), "image size");
@@ -1395,7 +1395,7 @@ static void init_once(void *param) {
                  (unsigned long long)sz.size, (unsigned long long)ROMFS_IMAGE_SIZE);
     rt_log("RomFS image %s: size ok (%llu bytes)", image_file, (unsigned long long)ROMFS_IMAGE_SIZE);
     verify_image(index_dir);
-    const char *mm = cfg_get("TOTK_ROMFS_MMAP");
+    const char *mm = cfg_get("RFA_ROMFS_MMAP");
     if (mm && strcmp(mm, "0")) {
         const void *v = plat_file_map(image);
         if (v) {
@@ -1597,6 +1597,36 @@ uint32_t romfs_entry_type(int *out, const char *path) {
         return 0;
     }
     return FS_R_PATH_NOT_FOUND;
+}
+
+// The direct children of a RomFS folder, each once: add(name, PLAT_FS_FILE or PLAT_FS_DIR, size, ctx) returns 1 to go
+// on and 0 to stop the walk, which then fails (the plat_fs_list convention). The index is sorted by path, so a folder's files are one run of rows from
+// lower(prefix); a subfolder appears once, at its first file. Files added by an overlay are not listed, and a
+// replaced file keeps its original size here. Ring Fit Adventure lists its Rumble folder; TotK lists none.
+uint32_t romfs_list(const char *path, int (*add)(const char *, int, uint64_t, void *), void *ctx) {
+    const char *p = romfs_path_relative(mount_name, path);
+    if (!p) return FS_R_PATH_NOT_FOUND;
+    char prefix[4096];
+    if (snprintf(prefix, sizeof prefix, *p ? "%s/" : "", p) >= (int)sizeof prefix) return FS_R_INVALID;
+    size_t n = strlen(prefix);
+    if (n && !folder_exists(prefix)) return FS_R_PATH_NOT_FOUND;
+    char last_dir[4096] = "";
+    for (uint64_t i = n ? lower(prefix) : 0; i < file_count; i++) {
+        Entry e = entry(i);
+        const char *name = entry_name(e);
+        if (strncmp(name, prefix, n)) break;
+        const char *rest = name + n, *slash = strchr(rest, '/');
+        if (!slash) {
+            if (!add(rest, PLAT_FS_FILE, e.size, ctx)) return FS_R_INVALID;
+            continue;
+        }
+        size_t k = (size_t)(slash - rest);
+        if (k >= sizeof last_dir || (!strncmp(last_dir, rest, k) && !last_dir[k])) continue;
+        memcpy(last_dir, rest, k);
+        last_dir[k] = 0;
+        if (!add(last_dir, PLAT_FS_DIR, 0, ctx)) return FS_R_INVALID;
+    }
+    return 0;
 }
 
 // ---- overrides

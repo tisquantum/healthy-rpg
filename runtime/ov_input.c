@@ -1,11 +1,11 @@
 // Adapted from MacNativeGames games/totk/runtime/input.c and hid_feedback.c @ b75be8cf (MIT, Copyright (c) 2026
 // MacNativeGames contributors).
 // nn::hid overrides: one connected controller fed by input_poll (gamepad and keyboard,
-// runtime/input_win.c; nothing pressed with TOTK_INPUT=none). Docked (default) it is a full-key controller as player 1 (id 0, style bit 0); with
-// TOTK_OPERATION_MODE=handheld it is the handheld controller (id 0x20, style bit 1) and player 1 is not connected,
+// runtime/input_win.c; nothing pressed with RFA_INPUT=none). Docked (default) it is a full-key controller as player 1 (id 0, style bit 0); with
+// RFA_OPERATION_MODE=handheld it is the handheld controller (id 0x20, style bit 1) and player 1 is not connected,
 // which is the controller the game reads in that mode. Mouse and keyboard report no input. The controller has two
-// vibration devices (left, right) played on the gamepad's motors (TOTK_RUMBLE=0: none) and a six-axis sensor fed by
-// the gamepad's gyro and accelerometer (TOTK_MOTION=0, live: reads at rest). State layouts follow libnx HID.
+// vibration devices (left, right) played on the gamepad's motors (RFA_RUMBLE=0: none) and a six-axis sensor fed by
+// the gamepad's gyro and accelerometer (RFA_MOTION=0, live: reads at rest). State layouts follow libnx HID.
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -25,7 +25,9 @@ typedef struct { int8_t players; uint8_t pad[3]; uint32_t selected; } Controller
 _Static_assert(sizeof(NpadState) == 40 && sizeof(MouseState) == 40 && sizeof(KeyboardState) == 48, "hid state ABI");
 _Static_assert(sizeof(ControllerSupportResult) == 8, "controller support result ABI");
 
-enum { STYLE_FULL_KEY = 1, STYLE_HANDHELD = 2, ATTR_CONNECTED = 1 };
+// NpadStyleTag bits and the NpadAttribute bits of a state. A Joy-Con pair reports both halves connected.
+enum { STYLE_FULL_KEY = 1, STYLE_HANDHELD = 2, STYLE_JOY_DUAL = 4, STYLE_JOY_LEFT = 8, STYLE_JOY_RIGHT = 0x10,
+       ATTR_CONNECTED = 1, ATTR_LEFT_CONNECTED = 4, ATTR_RIGHT_CONNECTED = 0x10 };
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static uint32_t styles = STYLE_FULL_KEY;
@@ -33,7 +35,25 @@ static int enabled, allowed = 1, mouse_ready, keyboard_ready;
 static int64_t sample;
 
 static uint32_t pad_id(void) { return ov_handheld() ? 0x20u : 0u; }
-static uint32_t pad_style(void) { return ov_handheld() ? STYLE_HANDHELD : STYLE_FULL_KEY; }
+
+// The style the host's controller reports, from the set the game says it supports (SetSupportedNpadStyleSet). A game
+// that never offers full-key would show "connect a controller" forever against a Pro Controller: Ring Fit Adventure
+// offers handheld and the three Joy-Con styles (0x1e), because it is played with a Joy-Con in the leg strap and one
+// in the Ring-Con. A pair comes first, then a Pro Controller, then handheld. Read without the lock: one word, which
+// only SetSupportedNpadStyleSet writes.
+static uint32_t pad_style(void) {
+    uint32_t s = __atomic_load_n(&styles, __ATOMIC_RELAXED);
+    if (ov_handheld()) return s & STYLE_HANDHELD ? STYLE_HANDHELD : STYLE_JOY_DUAL;
+    if (s & STYLE_JOY_DUAL) return STYLE_JOY_DUAL;
+    if (s & STYLE_FULL_KEY) return STYLE_FULL_KEY;
+    if (s & STYLE_HANDHELD) return STYLE_HANDHELD;
+    return STYLE_FULL_KEY;
+}
+
+static const char *style_name(uint32_t style) {
+    return style == STYLE_HANDHELD ? "handheld" : style == STYLE_JOY_DUAL ? "Joy-Con pair"
+         : style == STYLE_JOY_LEFT ? "left Joy-Con" : style == STYLE_JOY_RIGHT ? "right Joy-Con" : "full-key";
+}
 
 static const uint32_t *need_id(Cpu *c, int i, const char *fn) {
     const uint32_t *id = arg_p(c, i);
@@ -47,8 +67,8 @@ static void ov_initialize_npad(Cpu *c) {
     plat_mutex_lock(&lock);
     enabled = 1;
     plat_mutex_unlock(&lock);
-    rt_log("hid: controllers initialized (one connected %s controller)",
-           ov_handheld() ? "handheld" : "full-key");
+    rt_log("hid: controllers initialized: one connected %s (the game supports styles %#x)", style_name(pad_style()),
+           __atomic_load_n(&styles, __ATOMIC_RELAXED));
 }
 
 // void SetSupportedNpadIdType(const NpadIdType *ids, size_t count)
@@ -92,7 +112,7 @@ static void npad_states(Cpu *c, uint32_t want) {
     int live = want && enabled && allowed && id == pad_id() && want == pad_style() && (styles & want);
     plat_mutex_unlock(&lock);
     if (live) {
-        s.attributes = ATTR_CONNECTED;
+        s.attributes = ATTR_CONNECTED | (want == STYLE_JOY_DUAL ? ATTR_LEFT_CONNECTED | ATTR_RIGHT_CONNECTED : 0);
         input_poll(&s.buttons, &s.lx, &s.ly, &s.rx, &s.ry);
         quicksave_guest(c);   // quick save and load call into the game here, between two of its own calls
         vk_reflex_marker(6, vk_reflex_frame());   // VK_LATENCY_MARKER_INPUT_SAMPLE_NV
@@ -102,7 +122,9 @@ static void npad_states(Cpu *c, uint32_t want) {
 }
 static void ov_states_full_key(Cpu *c) { npad_states(c, STYLE_FULL_KEY); }
 static void ov_states_handheld(Cpu *c) { npad_states(c, STYLE_HANDHELD); }
-static void ov_states_joycon(Cpu *c) { npad_states(c, 0); }
+static void ov_states_joy_dual(Cpu *c) { npad_states(c, STYLE_JOY_DUAL); }
+static void ov_states_joy_left(Cpu *c) { npad_states(c, STYLE_JOY_LEFT); }
+static void ov_states_joy_right(Cpu *c) { npad_states(c, STYLE_JOY_RIGHT); }
 
 // void SetNpadJoyHoldType(NpadJoyHoldType type)
 static void ov_hold_type(Cpu *c) {
@@ -174,7 +196,10 @@ typedef struct { float amp_low, freq_low, amp_high, freq_high; } VibrationValue;
 typedef struct { uint32_t type, position; } VibrationDeviceInfo;   // type 1 linear resonant actuator; position 1 left, 2 right
 _Static_assert(sizeof(VibrationValue) == 16 && sizeof(VibrationDeviceInfo) == 8, "vibration ABI");
 
-enum { STYLE_INDEX_FULL_KEY = 3, STYLE_INDEX_HANDHELD = 4, SIX_AXIS_DEVICE = 2, RUMBLE_MS = 250 };
+// The style index in byte 0 of a vibration or six-axis handle, and the device index in byte 2: full-key and handheld
+// carry one sensor (device 2), a pair carries the left (0) and the right (1).
+enum { STYLE_INDEX_FULL_KEY = 3, STYLE_INDEX_HANDHELD = 4, STYLE_INDEX_JOY_DUAL = 5, STYLE_INDEX_JOY_LEFT = 6,
+       STYLE_INDEX_JOY_RIGHT = 7, SIX_AXIS_DEVICE = 2, RUMBLE_MS = 250 };
 #define RUMBLE_STALE_NS 250000000ull     // a side the game has not updated for 250 ms is silent
 #define RUMBLE_REFRESH_NS 50000000ull    // an unchanged value is sent again every 50 ms (its 250 ms start over)
 #define RUMBLE_MIN_GAP_NS 10000000ull    // a changed value at most every 10 ms (the game streams every few ms)
@@ -189,7 +214,7 @@ static void once(volatile int32_t *flag, const char *fmt, uint32_t v) {
     if (!plat_xchg32(flag, 1)) rt_log(fmt, v);
 }
 
-// TOTK_RUMBLE_STRENGTH (percent, 0..300, default 130; 0 = off) and TOTK_RUMBLE_CURVE (exponent on the amplitude, 0.2..1.5,
+// RFA_RUMBLE_STRENGTH (percent, 0..300, default 130; 0 = off) and RFA_RUMBLE_CURVE (exponent on the amplitude, 0.2..1.5,
 // default 0.6). HD rumble is strong at low amplitude, an ERM motor hardly turns there, so weak values are lifted by the
 // curve (0.1 -> 0.25) and the strength scales the result (saturating at 65535; 0.66 and up reach full drive at 130 %).
 // Both are live settings (the menu): read again whenever cfg_version changes.
@@ -204,15 +229,23 @@ static void rumble_cfg(void) {
     unsigned v = cfg_version();
     if (v == rumble_cfg_seen) return;
     rumble_cfg_seen = v;
-    rumble_strength = cfg_float("TOTK_RUMBLE_STRENGTH", 0, 300) / 100;
-    rumble_curve = cfg_float("TOTK_RUMBLE_CURVE", 0.2f, 1.5f);
+    rumble_strength = cfg_float("RFA_RUMBLE_STRENGTH", 0, 300) / 100;
+    rumble_curve = cfg_float("RFA_RUMBLE_CURVE", 0.2f, 1.5f);
     int trig = input_rumble_triggers_enabled();
     if (!plat_xchg32(&rumble_cfg_logged, 1))
         rt_log("hid: rumble strength %.0f%%, curve %.2f, triggers %s", rumble_strength * 100, rumble_curve, trig ? "on" : "off");
 }
 static uint16_t motor(float a) { return rumble_motor(a, rumble_curve, rumble_strength); }
 
-static uint32_t pad_style_index(void) { return ov_handheld() ? STYLE_INDEX_HANDHELD : STYLE_INDEX_FULL_KEY; }
+static uint32_t pad_style_index(void) {
+    switch (pad_style()) {
+    case STYLE_HANDHELD: return STYLE_INDEX_HANDHELD;
+    case STYLE_JOY_DUAL: return STYLE_INDEX_JOY_DUAL;
+    case STYLE_JOY_LEFT: return STYLE_INDEX_JOY_LEFT;
+    case STYLE_JOY_RIGHT: return STYLE_INDEX_JOY_RIGHT;
+    default: return STYLE_INDEX_FULL_KEY;
+    }
+}
 
 // The SDK's id check (utility functions): players 1-8, other (0x10) and handheld (0x20); the public functions abort
 // on another id.
@@ -223,7 +256,7 @@ static uint32_t handle_id(Cpu *c, const char *fn) {
 }
 
 // int GetVibrationDeviceHandles(VibrationDeviceHandle *out, int count, const NpadIdType &id, NpadStyleSet style):
-// utility::GetVibrationDeviceHandles' table, the first style bit in its order; none with TOTK_RUMBLE=0.
+// utility::GetVibrationDeviceHandles' table, the first style bit in its order; none with RFA_RUMBLE=0.
 static void ov_vibration_handles(Cpu *c) {
     uint32_t *out = arg_p(c, 0), style = (uint32_t)arg_x(c, 3);
     int max = (int)arg_x(c, 1);
@@ -233,7 +266,7 @@ static void ov_vibration_handles(Cpu *c) {
     static volatile int32_t asked;
     rumble_cfg();
     // strength 0 keeps the devices (silent), so the menu can turn rumble up again
-    if (env_zero("TOTK_RUMBLE")) { once(&asked, "hid: no vibration devices (TOTK_RUMBLE=%u)", 0); ret_x(c, 0); return; }
+    if (env_zero("RFA_RUMBLE")) { once(&asked, "hid: no vibration devices (RFA_RUMBLE=%u)", 0); ret_x(c, 0); return; }
     static const struct { uint8_t bit, n; uint32_t base; } t[] = {
         {0, 2, 0x3}, {1, 2, 0x4}, {2, 2, 0x5}, {3, 1, 0x6}, {4, 1, 0x10007}, {5, 1, 0x8}, {10, 1, 0xd}, {8, 2, 0x4},
         {30, 2, 0x21}, {29, 2, 0x20}};
@@ -248,7 +281,7 @@ static void ov_vibration_handles(Cpu *c) {
 }
 
 // int GetSixAxisSensorHandles(SixAxisSensorHandle *out, int count, const NpadIdType &id, NpadStyleSet style):
-// utility::GetSixAxisSensorHandle's order (one sensor per style, two for the Joy-Con pair). Also with TOTK_MOTION=0: the
+// utility::GetSixAxisSensorHandle's order (one sensor per style, two for the Joy-Con pair). Also with RFA_MOTION=0: the
 // sensor then reads at rest (six_fill), so the menu can turn motion on while the game runs.
 static void ov_six_axis_handles(Cpu *c) {
     uint32_t *out = arg_p(c, 0), style = (uint32_t)arg_x(c, 3);
@@ -269,7 +302,7 @@ static void ov_six_axis_handles(Cpu *c) {
     else n = 0;
     if (n > (uint32_t)max) n = (uint32_t)max;
     for (uint32_t k = 0; k < n; k++) out[k] = (base | id << 8) + (k << 16);
-    once(&asked, "hid: the game asked for its six-axis sensor (first handle %#x)", n ? out[0] : 0);
+    once(&asked, "hid: the game asked for its six-axis sensors (first handle %#x)", n ? out[0] : 0);
     ret_x(c, n);
 }
 
@@ -418,13 +451,19 @@ static void ov_vib_permit(Cpu *c) {
 
 static volatile int32_t six_running;   // StartSixAxisSensor .. StopSixAxisSensor
 
-static int six_axis_ours(const uint32_t *h, const char *fn) {
-    uint32_t v = *need_handle(h, fn);
-    if ((v & 0xff) == pad_style_index() && (v >> 8 & 0xff) == pad_id() && (v >> 16 & 0xff) == SIX_AXIS_DEVICE) return 1;
+// The device index of a six-axis handle of the connected controller, or -1 for another controller's. The game reads
+// a pair's two sensors separately; both are fed from the host's one motion source until each Joy-Con has its own.
+static int six_axis_device(const uint32_t *h, const char *fn) {
+    uint32_t v = *need_handle(h, fn), dev = v >> 16 & 0xff, style = pad_style();
+    int devs = style == STYLE_JOY_DUAL ? dev < 2 : style == STYLE_JOY_LEFT ? dev == 0
+             : style == STYLE_JOY_RIGHT ? dev == 1 : dev == SIX_AXIS_DEVICE;
+    if ((v & 0xff) == pad_style_index() && (v >> 8 & 0xff) == pad_id() && devs) return (int)dev;
     static volatile int32_t warned;
-    once(&warned, "hid: six-axis call for handle %#x, not the connected controller's sensor: reads at rest", v);
-    return 0;
+    once(&warned, "hid: six-axis call for handle %#x, not a sensor of the connected controller: reads at rest", v);
+    return -1;
 }
+
+static int six_axis_ours(const uint32_t *h, const char *fn) { return six_axis_device(h, fn) >= 0; }
 
 // Result detail::StartSixAxisSensor(const SixAxisSensorHandle &): angle and direction start over
 static void ov_six_start(Cpu *c) {
@@ -446,7 +485,7 @@ static void ov_six_stop(Cpu *c) {
 }
 
 // All max entries, newest first: the game reads all 16 it asks for and ignores the count (main+0x2a268e0). A short
-// history repeats its oldest sample. No motion (sensor not started, no gamepad, one without a gyro, TOTK_MOTION=0):
+// history repeats its oldest sample. No motion (sensor not started, no gamepad, one without a gyro, RFA_MOTION=0):
 // a controller lying still, not marked connected.
 static int six_fill(MotionState *s, int max, const uint32_t *h, const char *fn) {
     if (max <= 0) return 0;
@@ -478,14 +517,69 @@ static void ov_six_state(Cpu *c) {
     ret_x(c, 0);
 }
 
+// ---- SDK 9.3 public entry points (Ring Fit Adventure). HOST_OVERRIDE patches the calls main makes into sdk; a public
+// function that sdk forwards to its detail:: twin by a direct branch never reaches the detail override, so the public
+// names are answered here with the same host code. The rest have no TotK counterpart: neutral answers until the
+// Joy-Con and Ring-Con support gives them real ones.
+
+// int GetSixAxisSensorStates(SixAxisSensorState *out, int max, const SixAxisSensorHandle &): the count is returned
+static void ov_six_states_public(Cpu *c) {
+    ret_x(c, (uint64_t)(uint32_t)six_fill(arg_p(c, 0), (int)arg_x(c, 1), arg_p(c, 2), "GetSixAxisSensorStates"));
+}
+
+// void GetDebugPadState(DebugPadState *out): {s64 sampling number, u32 attributes, u32 buttons, sticks R and L};
+// there is no debug pad, so nothing is connected or pressed
+static void ov_debug_pad_state(Cpu *c) {
+    void *out = arg_p(c, 0);
+    if (!out) rt_fatal("nn::hid::GetDebugPadState: null output");
+    memset(out, 0, 0x20);
+}
+
+// NpadJoyAssignmentMode GetNpadJoyAssignment(const uint32_t &): Dual (0), a pair of Joy-Cons as one controller
+static void ov_joy_assignment(Cpu *c) { ret_x(c, 0); }
+
+// Result GetNpadControllerColor(NpadControllerColor *out, const uint32_t &): {u32 main, u32 sub} as RGBA8; a grey
+// controller with black buttons
+static void ov_controller_color(Cpu *c) {
+    uint32_t *out = arg_p(c, 0);
+    if (!out) rt_fatal("nn::hid::GetNpadControllerColor: null output");
+    out[0] = 0xff828282u;
+    out[1] = 0xff0f0f0fu;
+    ret_x(c, 0);
+}
+
+static void ov_hid_none(Cpu *c) { (void)c; }
+static void ov_hid_zero(Cpu *c) { ret_x(c, 0); }
+
+HOST_OVERRIDE("_ZN2nn3hid18InitializeDebugPadEv", ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid16GetDebugPadStateEPNS0_13DebugPadStateE", ov_debug_pad_state);
+HOST_OVERRIDE("_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE", ov_six_start);
+HOST_OVERRIDE("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE",
+              ov_six_states_public);
+HOST_OVERRIDE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", ov_hid_zero);   // bool: moving
+HOST_OVERRIDE("_ZN2nn3hid25GetGyroscopeZeroDriftModeERKNS0_19SixAxisSensorHandleE", ov_hid_zero);   // Loose
+HOST_OVERRIDE("_ZN2nn3hid25SetGyroscopeZeroDriftModeERKNS0_19SixAxisSensorHandleERKNS0_22GyroscopeZeroDriftModeE",
+              ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE", ov_vib_init);
+HOST_OVERRIDE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", ov_vib_send);
+HOST_OVERRIDE("_ZN2nn3hid20GetNpadJoyAssignmentERKj", ov_joy_assignment);
+HOST_OVERRIDE("_ZN2nn3hid28SetNpadJoyAssignmentModeDualERKj", ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKjNS0_17NpadJoyDeviceTypeE", ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid18SwapNpadAssignmentERKjS2_", ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid22GetNpadControllerColorEPNS0_19NpadControllerColorERKj", ov_controller_color);
+HOST_OVERRIDE("_ZN2nn3hid30SetNpadCaptureButtonAssignmentENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEENS2_ILi64ENS0_"
+              "10NpadButtonEEE", ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid32ClearNpadCaptureButtonAssignmentEv", ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid28ShowControllerFirmwareUpdateERKNS0_27ControllerFirmwareUpdateArgE", ov_hid_zero);
+
 HOST_OVERRIDE("_ZN2nn3hid14InitializeNpadEv", ov_initialize_npad);
 HOST_OVERRIDE("_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm", ov_supported_ids);
 HOST_OVERRIDE("_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE", ov_supported_styles);
 HOST_OVERRIDE("_ZN2nn3hid15GetNpadStyleSetERKj", ov_style_set);
 HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKj", ov_states_full_key);
-HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj", ov_states_joycon);
-HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj", ov_states_joycon);
-HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj", ov_states_joycon);
+HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj", ov_states_joy_dual);
+HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj", ov_states_joy_left);
+HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_17NpadJoyRightStateEiRKj", ov_states_joy_right);
 HOST_OVERRIDE("_ZN2nn3hid13GetNpadStatesEPNS0_17NpadHandheldStateEiRKj", ov_states_handheld);
 HOST_OVERRIDE("_ZN2nn3hid18SetNpadJoyHoldTypeENS0_15NpadJoyHoldTypeE", ov_hold_type);
 HOST_OVERRIDE("_ZN2nn3hid14DisconnectNpadERKj", ov_disconnect);

@@ -12,7 +12,7 @@ bloom), low-resolution motion vectors without jitter, depth not inverted, the re
 Wind's Catmull-Rom history reprojection, in 32-bit and 16-bit floats (FSR 3 upscaler; its accumulate pass twice,
 without and with sharpening, FFX_FSR3UPSCALER_PASS_ACCUMULATE / _SHARPEN). The backend (ffx_vk.cpp) takes each blob with its
 bindings by name, as FidelityFX_SC writes them. The header is committed (AMD shader builds, no game data), so building
-totk.exe needs no shader compiler; run this after changing the GLSL or this script:
+ringfit.exe needs no shader compiler; run this after changing the GLSL or this script:
 
     python tools/ffx_shaders.py [--effects fi,of | fu] [<output header>] [<glslangValidator>]
 

@@ -6,11 +6,11 @@
 // listed whatever it holds; what the port cannot use is its problem, shown in the menu and logged, and never stops the
 // start. romfs.c serves the RomFS files of the enabled mods, the top one winning a path.
 //
-// The order and the switches are totk.ini keys (cfg.c): TOTK_MODS_ORDER lists names top first, separated by '|' (a
+// The order and the switches are ringfit.ini keys (cfg.c): RFA_MODS_ORDER lists names top first, separated by '|' (a
 // Windows file name cannot hold '|'; a folder whose name does on Linux is listed as unusable); a folder it does not name
-// goes below the named ones, by name. TOTK_MODS_DISABLED lists the switched-off names. The menu changes the list in
-// place and writes both keys; the scan's state is kept to tell the menu a restart is due. TOTK_MODS_NO_CODE lists the
-// mods used without their code part (their switch "use without its code"; TOTK_MODS_WITHOUT_CODE = 1 is that switch on
+// goes below the named ones, by name. RFA_MODS_DISABLED lists the switched-off names. The menu changes the list in
+// place and writes both keys; the scan's state is kept to tell the menu a restart is due. RFA_MODS_NO_CODE lists the
+// mods used without their code part (their switch "use without its code"; RFA_MODS_WITHOUT_CODE = 1 is that switch on
 // for every mod).
 //
 // The order decides every conflict, top mod winning: romfs.c serves the top mod's file, mods_exefs_apply stores the
@@ -20,7 +20,7 @@
 //
 // ExeFS patch files: an .ips or .pchtxt file in the exefs folder or in atmosphere/exefs_patches/<name>/ is for the game
 // when its build id is main's (an IPS file's name, a pchtxt file's @nsobid line); others are another version's and
-// counted. The setup builds every mod's files into patch sets and writes build-cache/exefs.status next to totk.exe
+// counted. The setup builds every mod's files into patch sets and writes build-cache/exefs.status next to ringfit.exe
 // (tools/exefs_patches.py has the format): a file whose line is missing or has another content hash waits for the
 // rebuild at start (cheats.c), and its mod stays off until then. A file's writes into main's data (.rodata, .data,
 // .bss) are lines of build-cache/exefs.data, stored into the loaded main before the game runs (mods_exefs_data), as
@@ -149,7 +149,7 @@ static int list_pos(const char *list, const char *name) {
     return -1;
 }
 
-static const char *order_list;   // TOTK_MODS_ORDER while sorting
+static const char *order_list;   // RFA_MODS_ORDER while sorting
 static int by_order(const void *a, const void *b) {
     const ModInfo *x = a, *y = b;
     int px = list_pos(order_list, x->name), py = list_pos(order_list, y->name);
@@ -210,7 +210,7 @@ static int same_build(const char *hex, size_t n) {
     return 1;
 }
 
-// build-cache/<name> next to totk.exe, read once into *text; "" when there is none (mods_probe_cache sets the text).
+// build-cache/<name> next to ringfit.exe, read once into *text; "" when there is none (mods_probe_cache sets the text).
 static char *status_text, *data_text;
 static int no_stale_file;   // --probe-mods: plugins.stale stays in memory
 static const char *build_cache(const char *name, char **text) {
@@ -448,8 +448,8 @@ static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     // its code (its switch, or mods_without_code = 1 for every mod), the code modules (m->code) and the ExeFS patch
     // files the port cannot apply are left out and the rest of the mod is used, when it has a rest. Each plugin of a
     // mod is built or refused on its own (tools/exefs_plugins.py), so a built plugin is such a rest too.
-    m->no_code = listed(cfg_get("TOTK_MODS_NO_CODE"), m->name);
-    m->without_code = m->no_code || cfg_bool("TOTK_MODS_WITHOUT_CODE");
+    m->no_code = listed(cfg_get("RFA_MODS_NO_CODE"), m->name);
+    m->without_code = m->no_code || cfg_bool("RFA_MODS_WITHOUT_CODE");
     int usable = m->nsets || m->ndata || m->kind & (MOD_ROMFS | MOD_CHEATS);
     int code_off = m->code[0] && (!m->without_code || !(m->kind & (MOD_ROMFS | MOD_EXEFS | MOD_CHEATS) || m->nplugins));
     m->problem = strchr(m->name, '|')                             ? MOD_BAD_NAME
@@ -464,9 +464,9 @@ static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     return 1;
 }
 
-// The mods folder into out: TOTK_MODS_DIR, else <dir of totk.exe>/mods. 0 when the exe's path is unknown.
+// The mods folder into out: RFA_MODS_DIR, else <dir of ringfit.exe>/mods. 0 when the exe's path is unknown.
 static int mods_folder(char *out, size_t cap) {
-    const char *d = cfg_get("TOTK_MODS_DIR");
+    const char *d = cfg_get("RFA_MODS_DIR");
     if (d && *d) return snprintf(out, cap, "%s", d) < (int)cap;
     char exe[2048];
     if (!plat_exe_path(exe, sizeof exe)) return 0;
@@ -498,7 +498,7 @@ static int peek_cb(const char *name, int kind, uint64_t size, void *ctx) {
 void mods_peek_romfs(void (*cb)(const char *name, const char *romfs, void *ctx), void *ctx) {
     char folder[2048];
     if (!mods_folder(folder, sizeof folder) || !plat_dir_exists(folder)) return;
-    Peek pk = {folder, cfg_get("TOTK_MODS_DISABLED"), cb, ctx};
+    Peek pk = {folder, cfg_get("RFA_MODS_DISABLED"), cb, ctx};
     plat_fs_list(folder, peek_cb, &pk);
 }
 
@@ -514,8 +514,8 @@ void mods_scan(void) {
     }
     mods = calloc(MAX_MODS, sizeof *mods);
     if (!mods) return;
-    plat_fs_list(dir, scan_cb, (void *)cfg_get("TOTK_MODS_DISABLED"));
-    order_list = cfg_get("TOTK_MODS_ORDER");
+    plat_fs_list(dir, scan_cb, (void *)cfg_get("RFA_MODS_DISABLED"));
+    order_list = cfg_get("RFA_MODS_ORDER");
     qsort(mods, nmods, sizeof *mods, by_order);
     order_list = NULL;
     for (int i = 0; i < nmods; i++) {
@@ -856,7 +856,7 @@ void mods_exefs_apply(uint64_t base, uint64_t size, uint64_t code_end,
     code_conflicts();
 }
 
-// build-cache/plugins.stale next to totk.exe: one more line (--probe-mods keeps it in memory).
+// build-cache/plugins.stale next to ringfit.exe: one more line (--probe-mods keeps it in memory).
 static void stale_append(const char *line) {
     size_t had = plugin_stale_text ? strlen(plugin_stale_text) : 0, n = strlen(line);
     char *grown = realloc(plugin_stale_text, had + n + 1);
@@ -926,7 +926,7 @@ const char *mods_dir(void) { return dir; }
 int mods_count(void) { return nmods; }
 ModInfo *mods_at(int i) { return i >= 0 && i < nmods ? &mods[i] : NULL; }
 
-// TOTK_MODS_ORDER as every listed name top first; TOTK_MODS_DISABLED as the switched-off names; TOTK_MODS_NO_CODE as
+// RFA_MODS_ORDER as every listed name top first; RFA_MODS_DISABLED as the switched-off names; RFA_MODS_NO_CODE as
 // the names used without their code. A name holding '|' would split into two; it is left out of all (its mod is
 // unusable anyway).
 static void write_keys(void) {
@@ -946,9 +946,9 @@ static void write_keys(void) {
                 strcat(no_code, mods[i].name);
             }
         }
-        cfg_set("TOTK_MODS_ORDER", order);
-        cfg_set("TOTK_MODS_DISABLED", off);
-        cfg_set("TOTK_MODS_NO_CODE", no_code);
+        cfg_set("RFA_MODS_ORDER", order);
+        cfg_set("RFA_MODS_DISABLED", off);
+        cfg_set("RFA_MODS_NO_CODE", no_code);
     }
     free(order);
     free(off);

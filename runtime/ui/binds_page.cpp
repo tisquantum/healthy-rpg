@@ -1,6 +1,6 @@
-// The remapping rows of the Controls tab (binds_page.h): edits a copy of the input tables (input_map.h), writes the TOTK_BIND_* lines that
-// give the copy, and input_win.c applies them at its next poll; totk.ini follows a moment later (opt_save_soon). The
-// gamepad cells show and change the table of the button layout in use (TOTK_PAD_LAYOUT).
+// The remapping rows of the Controls tab (binds_page.h): edits a copy of the input tables (input_map.h), writes the RFA_BIND_* lines that
+// give the copy, and input_win.c applies them at its next poll; ringfit.ini follows a moment later (opt_save_soon). The
+// gamepad cells show and change the table of the button layout in use (RFA_PAD_LAYOUT).
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -41,7 +41,7 @@ static struct {
     int action = -1, cell;   // the cell waiting for a press (0, 1 keys, 2 the controller); action -1 none
     bool reset;              // the next capture poll takes what is held as the start
     uint64_t start, done;    // plat_now_ns of the start and of the press, timeout or Esc (0 still waiting)
-    const char *setting;     // ACTION_SETTING: the TOTK_ name the key goes to
+    const char *setting;     // ACTION_SETTING: the RFA_ name the key goes to
     UiTextId label;          // and its row's label
 } g_cap;
 static char g_note[160];     // what the last change took or swapped, after its row's description
@@ -70,7 +70,7 @@ static void utf8(uint32_t c, char *out, size_t n) {
 }
 
 // A key as the player sees it: its catalog name, the numpad format, the character on a punctuation key in the keyboard
-// layout in use, else its totk.ini name in capitals (letters, digits, F keys).
+// layout in use, else its ringfit.ini name in capitals (letters, digits, F keys).
 static const char *key_label(int k, char *buf, size_t n) {
     if (k == KEY_NONE) return "";
     if (k >= KEY_SPACE && k <= KEY_PAGEDOWN) return menu_text((UiTextId)(UI_KEY_SPACE + (k - KEY_SPACE)));
@@ -127,14 +127,14 @@ const char *binds_pad_label(int pad) { return pad_label(pad); }
 // The layout the gamepad cells show: the one in effect, or without a gamepad the one the setting names (Xbox for auto).
 static int shown_layout(void) {
     int l = input_pad_layout();
-    return l >= 0 ? l : input_pad_layout_pick(cfg_value("TOTK_PAD_LAYOUT"), 0);
+    return l >= 0 ? l : input_pad_layout_pick(cfg_value("RFA_PAD_LAYOUT"), 0);
 }
 
 // Writes the bind_ line of every action whose line for m differs from the one set; a line at the defaults goes away.
 static void write_lines(const InputMap *m) {
     for (int a = 0; a < ACTION_COUNT; a++) {
         char var[40], line[256];
-        snprintf(var, sizeof var, "TOTK_BIND_%s", input_action_name(a));
+        snprintf(var, sizeof var, "RFA_BIND_%s", input_action_name(a));
         input_map_line(m, a, line, sizeof line);
         const char *now = cfg_get(var);
         if (!strcmp(line, now ? now : "")) continue;

@@ -1,6 +1,6 @@
 // Host input for nn::hid (runtime/ov_input.c): an SDL3 gamepad (no SDL window needed), the keyboard and the mouse,
 // merged into Switch npad button bits and stick axes. Button order follows libnx HidNpadButton (ISC). The key and pad
-// bindings are the tables in input_map.c (totk.ini overrides them). The keyboard and the mouse come from the window
+// bindings are the tables in input_map.c (ringfit.ini overrides them). The keyboard and the mouse come from the window
 // system's back end (input_wsys.h: input_win.c with Win32, input_sdl.c with SDL), which also owns the cursor capture.
 // Keys and their map: docs/controls.md.
 // The gamepad also rumbles (input_rumble) and, when it has a gyro and an accelerometer, feeds the six-axis sensor from a
@@ -41,7 +41,7 @@ static volatile int32_t rumble_ready;   // the open gamepad has rumble motors (w
 static void rumble_cancel(void);
 static int pad_rumble;               // the open gamepad has rumble motors
 static volatile int32_t pad_labels[4];  // ... and the labels of its south, east, west, north buttons (PAD_LABEL_*), any thread
-static int pad_east_a;               // ... and labels its east face button A (Nintendo layout under TOTK_PAD_LAYOUT=auto)
+static int pad_east_a;               // ... and labels its east face button A (Nintendo layout under RFA_PAD_LAYOUT=auto)
 static int pad_layout = -1;          // PAD_LAYOUT_* in effect for the open gamepad, -1 to pick again; live (cfg_version)
 static unsigned pad_layout_seen;
 static volatile int32_t pad_layout_shown = -1;   // pad_layout for the menu (any thread), -1 without a gamepad
@@ -58,7 +58,7 @@ static int pad_hidden;               // the open gamepad is a controller Steam h
 static uint64_t next_motion_scan;
 static SDL_JoystickID sensor_pad;    // the gamepad whose sensors the motion thread set up, 0 none
 static int sensor_ok;                // ... and it has both sensors, enabled
-static int motion_thread;            // 0 not started, 1 running, -1 off (TOTK_MOTION=0, no SDL)
+static int motion_thread;            // 0 not started, 1 running, -1 off (RFA_MOTION=0, no SDL)
 static char calib_pad_name[128];     // the controller the bias belongs to; empty when there is none
 
 // SDL buttons of the gamepad inputs (input_map.h PAD_*), by position; PAD_ZL and PAD_ZR are the triggers (axes).
@@ -74,7 +74,7 @@ static const SDL_GamepadButton pad_sdl[PAD_COUNT] = {
     [PAD_TOUCHPAD] = SDL_GAMEPAD_BUTTON_TOUCHPAD,
 };
 
-// TOTK_INPUT_SCRIPT=<file>: lines "<frame> <button> [hold]", "<frame> LSTICK|RSTICK <x> <y> [hold]", "<frame> MOUSE
+// RFA_INPUT_SCRIPT=<file>: lines "<frame> <button> [hold]", "<frame> LSTICK|RSTICK <x> <y> [hold]", "<frame> MOUSE
 // <dx> <dy>" or "<frame> WHEEL <notches>" (+ away from the player), ORed into the real input.
 // <frame> and its hold are 60 Hz ticks of game time since the first present (frame_step_ticks: presents at 60 fps), so
 // the title menus get the presses at the same game time at any frame limit. A line "@<ms> ..." is timed instead: <ms>
@@ -96,10 +96,10 @@ static int32_t script_wheel;         // one-shot wheel notches, taken with the r
 
 static void script_load(void) {
     script_state = 1;
-    const char *path = cfg_get("TOTK_INPUT_SCRIPT");
+    const char *path = cfg_get("RFA_INPUT_SCRIPT");
     if (!path || !*path) return;
     FILE *f = fopen(path, "r");
-    if (!f) { rt_log("input: cannot open TOTK_INPUT_SCRIPT %s", path); return; }
+    if (!f) { rt_log("input: cannot open RFA_INPUT_SCRIPT %s", path); return; }
     char line[256];
     int cap = 0, ln = 0;
     while (fgets(line, sizeof line, f)) {
@@ -181,7 +181,7 @@ static void script_apply(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
     }
 }
 
-// TOTK_INPUT_RECORD=<file>: writes the merged input as TOTK_INPUT_SCRIPT lines, one per button press and per stick
+// RFA_INPUT_RECORD=<file>: writes the merged input as RFA_INPUT_SCRIPT lines, one per button press and per stick
 // segment, so a played session replays as a script. A stick segment ends when an axis moves by more than REC_STICK_STEP.
 // An event that begins on the world clock is written timed ("@<ms>", hold in ms), one before it in ticks
 // (frame_step_ticks). When the world clock starts, held buttons and sticks are cut there and go on as timed events.
@@ -224,11 +224,11 @@ static void rec_flush_all(void) {
 
 static void rec_apply(uint64_t b, const int32_t sl[2], const int32_t sr[2]) {
     if (!rec_state) {
-        const char *path = cfg_get("TOTK_INPUT_RECORD");   // no default: not recording when unset
+        const char *path = cfg_get("RFA_INPUT_RECORD");   // no default: not recording when unset
         rec = path && *path ? fopen(path, "w") : NULL;
         rec_state = rec ? 1 : -1;
-        if (path && *path && !rec) rt_log("input: cannot open TOTK_INPUT_RECORD %s", path);
-        if (rec) { fprintf(rec, "# Recorded input (TOTK_INPUT_RECORD); frame = 60 Hz ticks of game time, @ms = world clock.\n"); atexit(rec_flush_all);
+        if (path && *path && !rec) rt_log("input: cannot open RFA_INPUT_RECORD %s", path);
+        if (rec) { fprintf(rec, "# Recorded input (RFA_INPUT_RECORD); frame = 60 Hz ticks of game time, @ms = world clock.\n"); atexit(rec_flush_all);
                    rt_log("input: recording to %s", path); }
     }
     if (rec_state != 1) return;
@@ -307,26 +307,26 @@ static void rec_wheel(int32_t notches) {
     fflush(rec);
 }
 
-static float mouse_sens = -1;              // TOTK_MOUSE_SENS, 0 = mouse camera off; live (cfg_version)
+static float mouse_sens = -1;              // RFA_MOUSE_SENS, 0 = mouse camera off; live (cfg_version)
 static unsigned mouse_sens_seen;
 
 static float mouse_sens_get(void) {
     unsigned ver = cfg_version();
     if (mouse_sens >= 0 && ver == mouse_sens_seen) return mouse_sens;
     mouse_sens_seen = ver;
-    double v = cfg_double("TOTK_MOUSE_SENS");
+    double v = cfg_double("RFA_MOUSE_SENS");
     mouse_sens = (float)(v < 0 ? 0 : v > 10 ? 10 : v);
     return mouse_sens;
 }
 
 
-// ---- walk key: the keyboard's stick samples scaled down while a key is held (TOTK_WALK_KEY, TOTK_WALK_SCALE)
+// ---- walk key: the keyboard's stick samples scaled down while a key is held (RFA_WALK_KEY, RFA_WALK_SCALE)
 // A keyboard key is all or nothing, so every keyboard-driven stick sample is +/-32767 and the game only ever sees a
 // full tilt. Holding this key scales those two samples, which gives the half tilt a gamepad gets from its analog range,
 // so the keyboard can walk as well as run. yuzu and eden do the same with their modifier and modifier_scale settings.
 // Only the keyboard is scaled: the gamepad's axes and the mouse camera sample their own values.
-static int walk_key = KEY_NONE;        // TOTK_WALK_KEY as a KEY_*, KEY_NONE = off; live (cfg_version)
-static float walk_scale = 0.51f;       // TOTK_WALK_SCALE, 0.2 to 0.9; live (cfg_version)
+static int walk_key = KEY_NONE;        // RFA_WALK_KEY as a KEY_*, KEY_NONE = off; live (cfg_version)
+static float walk_scale = 0.51f;       // RFA_WALK_SCALE, 0.2 to 0.9; live (cfg_version)
 static unsigned walk_seen = ~0u;
 
 // The ini takes the key names the Controls tab writes; a hand-written line may spell them in any case.
@@ -344,7 +344,7 @@ static void walk_get(void) {
     unsigned ver = cfg_version();
     if (ver == walk_seen) return;
     walk_seen = ver;
-    const char *name = cfg_value("TOTK_WALK_KEY");   // "none" (the default) turns the key off
+    const char *name = cfg_value("RFA_WALK_KEY");   // "none" (the default) turns the key off
     int key = KEY_NONE;
     if (*name && !name_matches(name, "none")) {
         for (int k = KEY_A; k < KEY_COUNT && key == KEY_NONE; k++)
@@ -354,10 +354,10 @@ static void walk_get(void) {
     // 0.51 rather than 0.5: a keyboard sample is 32767, and 32767 * 0.5 = 16383 falls one short of stick_bits'
     // STICK_DIR (16384), which would leave the game's stick-direction bits clear while the walk key is held. The value
     // in the settings table carries that default; this code only rejects what the table's range does not allow.
-    const char *sv = cfg_value("TOTK_WALK_SCALE");
+    const char *sv = cfg_value("RFA_WALK_SCALE");
     char *end;
     double d = strtod(sv, &end);
-    double s = end == sv || *end || !(d >= 0.2 && d <= 0.9) ? strtod(cfg_meta("TOTK_WALK_SCALE")->def, NULL) : d;
+    double s = end == sv || *end || !(d >= 0.2 && d <= 0.9) ? strtod(cfg_meta("RFA_WALK_SCALE")->def, NULL) : d;
     if (key != walk_key || (float)s != walk_scale) {
         walk_key = key;
         walk_scale = (float)s;
@@ -457,10 +457,10 @@ static void stick(SDL_GamepadAxis ax, SDL_GamepadAxis ay, float dead, int32_t ou
 }
 
 // Before SDL_Init: keep the controllers Steam hid (steam_hidden) and let SDL open them. The list is
-// "0xVVVV/0xPPPP,..." (SDL's own format). With motion off (TOTK_MOTION=0 at start) Steam's list stays in force.
+// "0xVVVV/0xPPPP,..." (SDL's own format). With motion off (RFA_MOTION=0 at start) Steam's list stays in force.
 static void steam_reveal(void) {
     const char *e = getenv("SDL_GAMECONTROLLER_IGNORE_DEVICES");
-    if (!e || !*e || !cfg_bool("TOTK_MOTION")) return;
+    if (!e || !*e || !cfg_bool("RFA_MOTION")) return;
     for (const char *s = e; *s && steam_hidden_n < STEAM_HIDDEN_MAX;) {
         unsigned v, p;
         int used = 0;
@@ -586,7 +586,7 @@ static int pad_layout_get(void) {
     if (pad_layout >= 0 && ver == pad_layout_seen) return pad_layout;
     pad_layout_seen = ver;
     int was = pad_layout;
-    const char *set = cfg_value("TOTK_PAD_LAYOUT");
+    const char *set = cfg_value("RFA_PAD_LAYOUT");
     pad_layout = input_pad_layout_pick(set, pad_east_a);
     if (pad_layout != was)
         rt_log("input: gamepad layout %s (pad_layout = %s)", pad_layout == PAD_LAYOUT_XBOX ? "xbox" : "nintendo", set);
@@ -594,7 +594,7 @@ static int pad_layout_get(void) {
     return pad_layout;
 }
 
-// The TOTK_BIND_* values last applied, one per line; the tables are built again when one changes (the menu's remapping rows write
+// The RFA_BIND_* values last applied, one per line; the tables are built again when one changes (the menu's remapping rows write
 // them while the game runs). Under lock.
 static unsigned binds_seen = ~0u;
 static char binds_applied[4096];
@@ -607,7 +607,7 @@ static void binds_refresh(void) {
     size_t len = 0;
     for (int a = 0; a < ACTION_COUNT; a++) {
         char var[32];
-        snprintf(var, sizeof var, "TOTK_BIND_%s", input_action_name(a));
+        snprintf(var, sizeof var, "RFA_BIND_%s", input_action_name(a));
         const char *s = cfg_get(var);
         len += (size_t)snprintf(now + len, len < sizeof now ? sizeof now - len : 0, "%s\n", s ? s : "");
     }
@@ -616,14 +616,14 @@ static void binds_refresh(void) {
     input_map_configure();
 }
 
-// TOTK_TEST_PAD=<lx>,<ly>,<rx>,<ry> (test runs): an SDL virtual gamepad whose sticks rest at these raw SDL axis values
+// RFA_TEST_PAD=<lx>,<ly>,<rx>,<ry> (test runs): an SDL virtual gamepad whose sticks rest at these raw SDL axis values
 // (-32768..32767, down is +y), attached before the first scan so it is the gamepad the game reads: drift and full
 // deflection go through the same mapping and dead zone as a real pad.
-// TOTK_TEST_PAD_RUMBLE_MS=<n>: the test gamepad has rumble and each write to it takes n ms (a slow Bluetooth HID write),
-// to show that input_rumble does not wait for it. Read with cfg_get, as TOTK_TEST_PAD is: a test variable has no row in
+// RFA_TEST_PAD_RUMBLE_MS=<n>: the test gamepad has rumble and each write to it takes n ms (a slow Bluetooth HID write),
+// to show that input_rumble does not wait for it. Read with cfg_get, as RFA_TEST_PAD is: a test variable has no row in
 // the settings table, and cfg_int stops the game on a name without one.
 static int test_pad_rumble_ms(void) {
-    const char *e = cfg_get("TOTK_TEST_PAD_RUMBLE_MS");
+    const char *e = cfg_get("RFA_TEST_PAD_RUMBLE_MS");
     return e ? atoi(e) : 0;
 }
 
@@ -635,11 +635,11 @@ static bool test_pad_rumble(void *userdata, Uint16 low, Uint16 high) {
 
 static void test_pad_attach(void) {
     static SDL_Joystick *joy;   // kept open: a virtual joystick's axes are set through an open handle
-    const char *e = cfg_get("TOTK_TEST_PAD");
+    const char *e = cfg_get("RFA_TEST_PAD");
     int v[4];
     if (!e || !*e) return;
     if (sscanf(e, "%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3]) != 4) {
-        rt_log("input: TOTK_TEST_PAD=%s is not <lx>,<ly>,<rx>,<ry>; no test gamepad", e);
+        rt_log("input: RFA_TEST_PAD=%s is not <lx>,<ly>,<rx>,<ry>; no test gamepad", e);
         return;
     }
     SDL_VirtualJoystickDesc d;
@@ -664,13 +664,13 @@ static void test_pad_attach(void) {
 
 static void start(void) {
     binds_refresh();
-    const char *e = cfg_get("TOTK_INPUT");
-    if (e && !strcmp(e, "none")) { state = -1; rt_log("input: disabled (TOTK_INPUT=none)"); return; }
+    const char *e = cfg_get("RFA_INPUT");
+    if (e && !strcmp(e, "none")) { state = -1; rt_log("input: disabled (RFA_INPUT=none)"); return; }
     steam_reveal();
     // SDL drops gamepad button presses and stick movements (and leaves the polled state unchanged) while its own
     // window lacks keyboard focus (SDL_PrivateJoystickShouldIgnoreEvent in SDL_joystick.c; centring and releases
     // pass). That applies where the window is SDL's (Linux); the Win32 window on Windows is not an SDL window. The
-    // game keeps running out of focus by default (TOTK_ASSUME_FOCUS, ov_system.c oe_set_focus), so the gamepad has to
+    // game keeps running out of focus by default (RFA_ASSUME_FOCUS, ov_system.c oe_set_focus), so the gamepad has to
     // keep working there. With the setting off the game's main thread waits while unfocused and reads no input, so
     // the hint can stay on for the whole run.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
@@ -768,7 +768,7 @@ static int32_t wheel_stick(int32_t notches, int where) {
 // scripted strip takes scripted notches). Under lock.
 static void wheel_route(uint64_t *bp, int32_t sl[2], int32_t sr[2]) {
     uint64_t b = *bp;
-    int32_t real = state > 0 ? ikb_wheel_take() : 0, notches = real + script_wheel;   // the script's under TOTK_INPUT=none too
+    int32_t real = state > 0 ? ikb_wheel_take() : 0, notches = real + script_wheel;   // the script's under RFA_INPUT=none too
     script_wheel = 0;
     if (menu_is_open()) notches = 0;
     if (real && notches) {
@@ -806,7 +806,7 @@ static int pad_physical(uint8_t pd[PAD_COUNT]) {
     return 1;
 }
 
-// Under lock, state 1: the open gamepad's buttons (Switch bits after TOTK_PAD_LAYOUT and the TOTK_BIND_* lines) and
+// Under lock, state 1: the open gamepad's buttons (Switch bits after RFA_PAD_LAYOUT and the RFA_BIND_* lines) and
 // sticks; 0 without a connected gamepad.
 // Under lock: the last pad_read's inputs by position, [PAD_GUIDE] the Home / Guide button (no Switch button), and its
 // left and right trigger axes, 0..32767: what the gamepad combos and the free camera read
@@ -856,7 +856,7 @@ uint32_t input_pad_combo(const char *env, const char *s) {
     return mask;
 }
 
-// TOTK_FREECAM_PAD (live): the combo that switches the free camera (freecam.c), for example zl+zr+lstick (LT+RT+L3);
+// RFA_FREECAM_PAD (live): the combo that switches the free camera (freecam.c), for example zl+zr+lstick (LT+RT+L3);
 // none, the default (the settings table), for no combo. Under lock.
 static uint32_t freecam_pad_mask(void) {
     static unsigned seen;
@@ -865,12 +865,12 @@ static uint32_t freecam_pad_mask(void) {
     unsigned v = cfg_version();
     if (read && v == seen) return mask;
     read = 1, seen = v;
-    const char *s = cfg_value("TOTK_FREECAM_PAD");
-    mask = *s && strcasecmp(s, "none") ? input_pad_combo("TOTK_FREECAM_PAD", s) : 0;
+    const char *s = cfg_value("RFA_FREECAM_PAD");
+    mask = *s && strcasecmp(s, "none") ? input_pad_combo("RFA_FREECAM_PAD", s) : 0;
     return mask;
 }
 
-// TOTK_FREECAM_KEY (live): the key that switches the free camera; none, the default (the settings table), for no key.
+// RFA_FREECAM_KEY (live): the key that switches the free camera; none, the default (the settings table), for no key.
 // Under lock.
 static int freecam_key(void) {
     static unsigned seen;
@@ -878,10 +878,10 @@ static int freecam_key(void) {
     unsigned v = cfg_version();
     if (read && v == seen) return key;
     read = 1, seen = v;
-    const char *s = cfg_value("TOTK_FREECAM_KEY");
+    const char *s = cfg_value("RFA_FREECAM_KEY");
     key = !*s || !strcasecmp(s, "none") ? KEY_NONE : input_key_id(s);
     if (key == KEY_NONE && *s && strcasecmp(s, "none"))
-        rt_log("input: TOTK_FREECAM_KEY=%s is not a key name (docs/controls.md)", s);
+        rt_log("input: RFA_FREECAM_KEY=%s is not a key name (docs/controls.md)", s);
     return key;
 }
 
@@ -999,15 +999,15 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
                 if (!counts || mouse_ignore[k]) down[k] = 0;
             }
             was_captured = cap;
-            // On the Purah Pad's map (menu_cursor.c finds it, TOTK_MAP_CLICK) the left mouse button presses A at the
+            // On the Purah Pad's map (menu_cursor.c finds it, RFA_MAP_CLICK) the left mouse button presses A at the
             // map's cursor, which the mouse moves there, instead of its binding (Y by default). A press is one or the
             // other from the moment it goes down until it is released, so a button held as the map opens or closes
             // keeps what it pressed.
             static int map_held, map_a;
             if (!down[KEY_MOUSE_L]) map_held = map_a = 0;
-            else if (!map_held) map_held = 1, map_a = menu_cursor_map() && cfg_bool("TOTK_MAP_CLICK");
+            else if (!map_held) map_held = 1, map_a = menu_cursor_map() && cfg_bool("RFA_MAP_CLICK");
             if (map_a) down[KEY_MOUSE_L] = 0, b |= 1ull << B_A;
-            // While a dialogue box is on screen (menu_cursor.c, TOTK_DIALOGUE_CLICK) the left mouse button presses B,
+            // While a dialogue box is on screen (menu_cursor.c, RFA_DIALOGUE_CLICK) the left mouse button presses B,
             // which advances the text and also shows the rest of a line at once, and the right one presses A, instead
             // of their bindings: Y by default, which opens the dialogue log there, and ZL. A press is one or the other
             // from the moment it goes down until it is released, so a click that closes the last box does not turn
@@ -1060,7 +1060,7 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
         if (pad_used) __atomic_store_n(&g_kbm_last, 0, __ATOMIC_RELAXED);
         else if (kbm_used) __atomic_store_n(&g_kbm_last, 1, __ATOMIC_RELAXED);
     }
-    // Without the keyboard and mouse poll above (TOTK_INPUT=none in scripted runs, or the window in the background), a
+    // Without the keyboard and mouse poll above (RFA_INPUT=none in scripted runs, or the window in the background), a
     // script's MOUSE lines still move the right stick wherever the mouse would (mouse_camera)
     if (!(state > 0 && ikb_foreground()) && input_script_mouse_recent() && !input_direct_mouse_active()) {
         int32_t k[2];
@@ -1080,7 +1080,7 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     static int overlay_held;   // L3+R3 step the performance overlay (F10)
     int overlay = input_overlay_gate(&overlay_held, &b);
     sl[0] = st[0], sl[1] = st[1], sr[0] = st[2], sr[1] = st[3];
-    freecam_gate(&b, sl, sr);   // TOTK_FREECAM_PAD steps the free camera, which takes the pad while moving (freecam.c)
+    freecam_gate(&b, sl, sr);   // RFA_FREECAM_PAD steps the free camera, which takes the pad while moving (freecam.c)
     plat_mutex_unlock(&lock);
     if (toggle) menu_toggle();
     if (overlay) menu_perf_cycle();
@@ -1103,7 +1103,7 @@ static volatile uint64_t g_block_closed, g_menu_closed;
 #define RELEASE_WAIT_NS 1000000000ull
 
 int input_cursor_allowed(void) {
-    const char *in = cfg_get("TOTK_INPUT");
+    const char *in = cfg_get("RFA_INPUT");
     return g_block != 1 && g_menu != 1 && (gameplay_tweaks_capture_needed() || mouse_sens_get() > 0) &&
            !(in && !strcmp(in, "none")) && !menu_cursor_pointer();
 }
@@ -1223,7 +1223,7 @@ int input_capture(int reset, int *id) {
 }
 
 int input_rumble_triggers_enabled(void) {
-    return cfg_bool("TOTK_RUMBLE_TRIGGERS");
+    return cfg_bool("RFA_RUMBLE_TRIGGERS");
 }
 
 // The rumble worker. input_rumble only stores the newest request (rq) and wakes the worker; the worker sends it to the
@@ -1323,7 +1323,7 @@ void input_motion_axes(const float a[3], const float g[3], double acc[3], double
 }
 
 // Copy a controller name into cap bytes without splitting a UTF-8 sequence: a name cut mid-character would show as
-// garbage in the menu and be written to totk.ini the same way.
+// garbage in the menu and be written to ringfit.ini the same way.
 static void copy_name(char *dst, size_t cap, const char *src) {
     if (!src) src = "";
     size_t n = strlen(src);
@@ -1337,7 +1337,7 @@ static void copy_name(char *dst, size_t cap, const char *src) {
 
 // Under lock: the identity of src (motion_source) for the saved bias. Its name, plus a hash of SDL's serial when the pad
 // reports one (Switch and PlayStation pads report their Bluetooth address), so two controllers of one model keep their
-// own bias; the hash keeps the address out of totk.ini and the log, which players post with bug reports.
+// own bias; the hash keeps the address out of ringfit.ini and the log, which players post with bug reports.
 static void pad_identity(SDL_Gamepad *src, char *dst, size_t cap) {
     const char *name = SDL_GetGamepadName(src), *serial = SDL_GetGamepadSerial(src);
     char id[160];
@@ -1357,7 +1357,7 @@ static void pad_identity(SDL_Gamepad *src, char *dst, size_t cap) {
 }
 
 // Under lock, for each gamepad the sensor code sees (a first one, or one connected after another went away): the
-// previous controller's bias and any attempt still collecting from it are dropped, then the bias saved in totk.ini is
+// previous controller's bias and any attempt still collecting from it are dropped, then the bias saved in ringfit.ini is
 // taken when gyro_bias_pad names this controller. It is taken with gyro_calibration off too: the switch only decides
 // whether motion_feed subtracts it, so turning the switch on mid-run applies the saved bias.
 static void pad_bias_select(SDL_Gamepad *src) {
@@ -1365,11 +1365,11 @@ static void pad_bias_select(SDL_Gamepad *src) {
     pad_identity(src, id, sizeof id);
     motion_bias_reset(motion_global());
     calib_pad_name[0] = 0;
-    const char *saved = cfg_get("TOTK_GYRO_BIAS_PAD");
+    const char *saved = cfg_get("RFA_GYRO_BIAS_PAD");
     if (saved && !strcmp(saved, id)) {
         motion_bias_load(motion_global());
         copy_name(calib_pad_name, sizeof calib_pad_name, SDL_GetGamepadName(src));
-        rt_log("input: gyro bias loaded from totk.ini for %s", calib_pad_name);
+        rt_log("input: gyro bias loaded from ringfit.ini for %s", calib_pad_name);
     }
 }
 
@@ -1445,13 +1445,13 @@ int input_motion_enabled(void) {
     unsigned v = cfg_version();
     if (on < 0 || v != seen) {
         seen = v;
-        on = cfg_bool("TOTK_MOTION");
+        on = cfg_bool("RFA_MOTION");
     }
     return on;
 }
 
 // 250 Hz: the gamepads update (reports read, rumble expiry) and the newest gyro and accelerometer sample goes into the
-// fusion. Without a gamepad with sensors, or with motion off (TOTK_MOTION=0, live), nothing is fed and the six-axis
+// fusion. Without a gamepad with sensors, or with motion off (RFA_MOTION=0, live), nothing is fed and the six-axis
 // sensor reads at rest.
 static void motion_main(void *arg) {
     (void)arg;
@@ -1478,7 +1478,7 @@ static void motion_main(void *arg) {
 static void motion_thread_start(void) {
     if (!state) start();
     if (motion_thread) return;
-    if (!input_motion_enabled()) rt_log("input: motion off (TOTK_MOTION=0); it can be turned on while the game runs");
+    if (!input_motion_enabled()) rt_log("input: motion off (RFA_MOTION=0); it can be turned on while the game runs");
     if (state != 1) motion_thread = -1;
     else {
         if (!plat_thread_spawn(motion_main, NULL, "motion", 0)) rt_fatal("input: cannot start the motion thread");
@@ -1499,7 +1499,7 @@ void input_motion_calibrate(void) {
     const char *why = NULL;
     SDL_Gamepad *src = motion_thread == 1 ? motion_source() : NULL;
     if (!input_gyro_calibration_enabled()) why = "gyro_calibration is off";
-    else if (!input_motion_enabled()) why = "motion is off (TOTK_MOTION=0)";
+    else if (!input_motion_enabled()) why = "motion is off (RFA_MOTION=0)";
     else if (motion_thread != 1) why = "no SDL gamepad support";
     else if (!src) why = "no gamepad";
     // sensors_ready here, not at the sensor thread's next look at a new pad: that look selects the pad's bias and

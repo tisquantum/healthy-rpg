@@ -1,4 +1,4 @@
-// Screen-space contact shadows (TOTK_CONTACT_SHADOWS, percent strength, 0 = off). TotK fills a full-resolution
+// Screen-space contact shadows (RFA_CONTACT_SHADOWS, percent strength, 0 = off). TotK fills a full-resolution
 // G-buffer whose targets include a B10G11R11 scene colour, an R32F linear depth (view distance / far) and a D32F depth
 // (is_gbuffer), lights it in half resolution, and then composites the lighting into that scene colour in one pass
 // whose only target is the scene colour, with a D16 depth that sorts pixels into material classes (is_composite).
@@ -24,7 +24,7 @@
 // shadow and everywhere underground (found by comparing frame dumps of a sunny path and a cave). The march's darkening
 // is scaled by it, so a contact shadow takes away direct sunlight and leaves the ambient light and textures alone;
 // darkening the whole colour turned caves flat, where nearly every ray toward the sun meets the rock overhead. Without
-// that pass in the frame every pixel is darkened as before. TOTK_CONTACT_DEBUG=2 shows the visibility in grey.
+// that pass in the frame every pixel is darkened as before. RFA_CONTACT_DEBUG=2 shows the visibility in grey.
 #include "vk.h"
 
 #include <math.h>
@@ -51,7 +51,7 @@ static struct {
 
 int vk_contact_strength(void) {
     if (!C.read) {   // once: the scan asks at every draw
-        int s = cfg_int("TOTK_CONTACT_SHADOWS");
+        int s = cfg_int("RFA_CONTACT_SHADOWS");
         C.strength = s < 0 ? 0 : s > 100 ? 100 : s;
         C.read = 1;
     }
@@ -62,7 +62,7 @@ static int init(VkCtx *c) {
     C.tried = 1;
     vk_contact_strength();
     if (!C.strength) return 0;
-    const char *e = cfg_get("TOTK_CONTACT_DEBUG");   // 1: the contact shadow factor in grey, 2: the sun visibility
+    const char *e = cfg_get("RFA_CONTACT_DEBUG");   // 1: the contact shadow factor in grey, 2: the sun visibility
     C.debug = e ? atoi(e) : 0;
     C.push = (PFN_vkCmdPushDescriptorSetKHR)vkGetDeviceProcAddr(c->device, "vkCmdPushDescriptorSetKHR");
     VkDescriptorSetLayoutBinding b[3] = {

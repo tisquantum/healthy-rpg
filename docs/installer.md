@@ -17,23 +17,23 @@ setup folder can be deleted after the install and the install folder moved.
      needed for Chinese, Korean and Traditional Chinese text;
    - the game language and the install folder.
 3. Waits for the setup, one time. The window shows each step and its progress.
-4. Plays `totk.exe` from the install folder. The setup folder and the source NSP or XCI (or NSZ, XCZ) can be deleted,
+4. Plays `ringfit.exe` from the install folder. The setup folder and the source NSP or XCI (or NSZ, XCZ) can be deleted,
    and the install folder can be moved: code mods rebuild the game with the build kit inside it.
 
 The install folder (`main.c` `portable_paths()` reads this layout; it stays portable):
 
 ```
 <install folder>/
-  totk.exe, SDL3.dll, libopus-0.dll, totk_xlate.exe
+  ringfit.exe, SDL3.dll, libopus-0.dll, ringfit_xlate.exe
   nvngx_dlss.dll                 NVIDIA DLSS, downloaded by the setup's DLSS step when the player keeps it ticked
-  totk.ini                       language; the other keys as commented defaults (totk.ini.example)
+  ringfit.ini                       language; the other keys as commented defaults (ringfit.ini.example)
   exefs/, romfs/                 extracted from the player's files
   shared-fonts/                  the Switch system fonts, with Chinese, Korean or Traditional Chinese text
   profile/                       saves
   mods/                          the player's mods, one folder per mod (created by the menu's "Open mods folder")
-  logs/                          totk.log of the last run, totk.1.log to totk.4.log of the runs before it
+  logs/                          ringfit.log of the last run, ringfit.1.log to ringfit.4.log of the runs before it
   shader and pipeline caches     prepared by the setup; shader-cache/shader-cache.pack holds the translations
-  totk-install.json              what built this folder: release version, input hashes, finished steps
+  ringfit-install.json              what built this folder: release version, input hashes, finished steps
   build-kit/                     Windows: the release folder without TotK-Setup.exe (about 0.65 GB); the game's rebuild
                                  for code mods runs the setup window from it
   build-cache/                   what the rebuild built in (cheats.status, exefs.status, plugins.status), rebuild.txt,
@@ -42,16 +42,16 @@ The install folder (`main.c` `portable_paths()` reads this layout; it stays port
 
 ## Updating the port
 
-The player runs a newer installer on the same folder. It reads `totk-install.json`, keeps `romfs/`, `exefs/`,
-`shared-fonts/`, `profile/` and `totk.ini` after checking their hashes, replaces `build-kit/` with its own files,
-rebuilds `totk.exe` and re-prepares the shaders. The setup is an installer and updater: nothing after the install needs
+The player runs a newer installer on the same folder. It reads `ringfit-install.json`, keeps `romfs/`, `exefs/`,
+`shared-fonts/`, `profile/` and `ringfit.ini` after checking their hashes, replaces `build-kit/` with its own files,
+rebuilds `ringfit.exe` and re-prepares the shaders. The setup is an installer and updater: nothing after the install needs
 its folder. An install made by a setup before the build kit kept its temp folder in that setup's folder
 (`<setup>/temp/<install name>-<hash>`, the setup `build-cache/rebuild.txt` named); the first newer setup moves it into
 `build-cache/work` when both are on one disk (on another it starts empty) and writes the new `rebuild.txt`. Until then
 the old `rebuild.txt` keeps using the old setup folder. A newer release that changes nothing game-derived skips the
 rebuild. The window starts with the last install folder and the base, update, keys and firmware paths it ran with (paths
-only, never the keys file's contents), kept in `%LOCALAPPDATA%\TotK Recomp\setup.json`
-(`$XDG_STATE_HOME/totk-recomp/setup.json` elsewhere). Entries that no longer exist stay empty. A reinstall or a switch
+only, never the keys file's contents), kept in `%LOCALAPPDATA%\Ring Fit Recomp\setup.json`
+(`$XDG_STATE_HOME/ringfit-recomp/setup.json` elsewhere). Entries that no longer exist stay empty. A reinstall or a switch
 to another game version starts filled in.
 
 Given an update file other than the recorded one (1.1.0, then 1.2.1, then 1.4.3), the installer extracts and builds again from it
@@ -83,12 +83,12 @@ loads the saves 1.4.3 wrote.
    constants (`<gen>/main/folded.txt`, its jump tables).
 6. **Compile** the generated C, `modules.c`, `romfs.c`, `patches.c` and `ov_zstd.c` (they bake the per-install layout, RomFS
    hashes and the game version's patch page) and link
-   them with the prebuilt runtime library for the host's level (`libtotkrt.a` or `libtotkrt-v2.a`) into `totk.exe`
+   them with the prebuilt runtime library for the host's level (`libringfitrt.a` or `libringfitrt-v2.a`) into `ringfit.exe`
    (`build_game.py --runtime-lib`; about 3 min on 24 cores).
 7. **Prepare** (only when the runtime, the translator or the game version changed, not for a new lift) the RomFS
    patches and the shaders (`tools/make_romfs_patches.py`, `tools/prepare_shaders.py`,
-   `totk.exe --prepare-shaders`) in the install folder, then fold the shader cache's loose files (four per shader, about
-   117,000) into `shader-cache/shader-cache.pack` (`tools/pack_shader_cache.py`). totk.exe reads the pack first and
+   `ringfit.exe --prepare-shaders`) in the install folder, then fold the shader cache's loose files (four per shader, about
+   117,000) into `shader-cache/shader-cache.pack` (`tools/pack_shader_cache.py`). ringfit.exe reads the pack first and
    writes the translations it makes in play as loose files; running the tool again with the game closed folds those in.
    The patches are written five times: `romfs-patches`, `romfs-patches-xbox` and `romfs-patches-xbox-label`
    (`--prompts`: Xbox button prompts for `prompts = xbox`, the first for `pad_layout = nintendo`, the second for `xbox`
@@ -96,17 +96,17 @@ loads the saves 1.4.3 wrote.
    `prompts = playstation`, the same split). The prompt folders are optional: when one cannot be made, the setup warns
    and finishes.
    **PC prompts** (step `pc_prompts`): `romfs-patches-pc`, the keyboard and mouse prompts for `prompts = pc`, drawn
-   from the `bind_` lines of `totk.ini` (`--binds`). Its key holds those lines, so a setup run after a change of the
+   from the `bind_` lines of `ringfit.ini` (`--binds`). Its key holds those lines, so a setup run after a change of the
    bindings draws only these again. Optional like the Xbox prompts. All six 16:9 folders are always written, so a
    switch of the prompts style at 16:9 needs no setup run.
    When the graphics driver crashes while building the shaders, `prepare_shaders.py` runs that part again without the
    variants it was building ([building.md](building.md), step 6), and the setup finishes with a warning that names how
    many were left out.
 8. **Shapes**: the UI laid out for each screen shape this player needs, `romfs-patches-<w>x<h>`
-   (`--aspect`), and with Xbox or PC prompts in `totk.ini` that layout with those prompts too,
+   (`--aspect`), and with Xbox or PC prompts in `ringfit.ini` that layout with those prompts too,
    `romfs-patches-<style>-<w>x<h>` (`--prompts <style> --aspect --reuse romfs-patches-<style>`, which hard-links every
    file but the UI archive; for `pc` with the same `--binds` as the PC prompts step, whose key the step follows). The shapes are those of every connected display (Windows: `EnumDisplayDevices`; Linux:
-   `xrandr`, else the DRM connectors), of the `output_res` the game defaults to on each, and of the `totk.ini`
+   `xrandr`, else the DRM connectors), of the `output_res` the game defaults to on each, and of the `ringfit.ini`
    `output_res` (`installer/screens.py`). One folder per shape, named after the shape's size in `ASPECT_SIZES` (the
    closest within 1%; `5120x2160` uses `2560x1080`); `runtime/romfs.c` `overlay_init` maps the game resolution the
    same way, and a folder of the exact size from an older setup still wins. A 16:9 player gets none. The step runs
@@ -120,13 +120,13 @@ loads the saves 1.4.3 wrote.
 9. **DLSS** (the window's tick box, on by default, or `--dlss`; Windows with an NVIDIA RTX GPU): download
    `nvngx_dlss.dll` from NVIDIA's own DLSS SDK repository (github.com/NVIDIA/DLSS, a pinned tag, NVIDIA RTX SDK
    license) into the install folder and check its size and SHA-256 (`steps.py`, `Dlss`). The release does not ship
-   the library; NGX loads it from the folder of totk.exe for `dlaa` and the DLSS modes. A DLSS library already in the
+   the library; NGX loads it from the folder of ringfit.exe for `dlaa` and the DLSS modes. A DLSS library already in the
    folder (a newer one the player put there) is kept. Without an RTX GPU the step only logs and does nothing; a failed
    download warns, the game runs without DLSS, and the next run of the setup tries again.
 10. **Clean up** the temp folder, except the generated C and the objects (about 1.3 GB), and write
    `build-cache/rebuild.txt` in the install folder.
 
-A cancelled or failed setup resumes from the last finished step (`totk-install.json`).
+A cancelled or failed setup resumes from the last finished step (`ringfit-install.json`).
 
 ## Rebuilding for the mods
 
@@ -141,9 +141,9 @@ lifted too. A change to `recomp/*.py` lifts everything.
 `build-cache/rebuild.txt` holds the command that opens the setup window in its rebuild mode on the install folder
 (`installer/gui.py --rebuild <install folder>`, started through `python -c` so the release folder is on `sys.path`
 whatever the working folder), one argument per line. On Windows it names the build kit relative to the install folder
-(`build-kit\python\pythonw.exe`, `build-kit`, `--rebuild .`): `totk.exe` takes the program from its own folder and
+(`build-kit\python\pythonw.exe`, `build-kit`, `--rebuild .`): `ringfit.exe` takes the program from its own folder and
 starts the command there, so no path of the setup or of the install folder is stored. When an enabled mod has code
-cheats or ExeFS patch files the build lacks, `totk.exe` runs it at start and exits (`runtime/cheats.c`
+cheats or ExeFS patch files the build lacks, `ringfit.exe` runs it at start and exits (`runtime/cheats.c`
 `rebuild_if_needed`); the window runs the setup on the folder at once and starts the game again when it succeeds. A
 failed or cancelled rebuild offers to start the game with the code it has; `build-cache/rebuild.skip` then keeps the
 same files from starting it again, until "Rebuild the game now" on the Cheats or Mods tab. A command that does not start
@@ -164,7 +164,7 @@ once on the install folder writes the new one.
 python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR [--firmware DIR] [--root DIR] [--temp DIR] [--verify]
 ```
 
-- On a folder with `totk-install.json` only `--dest` is needed; the game files only when the extraction must run again.
+- On a folder with `ringfit-install.json` only `--dest` is needed; the game files only when the extraction must run again.
 - `--firmware DIR` is the folder holding the firmware NCAs: an unpacked firmware, or the emulators' installed
   `Contents/registered` (the parent `Contents` folder works too). It is read only with Chinese, Korean or Traditional
   Chinese text, and only when `shared-fonts/` is not already in the install folder.
@@ -187,7 +187,7 @@ python -m installer --base FILE --update FILE --keys FILE --lang CODE --dest DIR
   every sentence is an id in `installer/text/<lang>.json`. The game language starts as the window's when the game has
   it; a Chinese or Korean window still starts with English, because that game text needs the Switch shared fonts,
   which the setup extracts only from a firmware folder. A folder with
-  `totk-install.json` needs only the folder. `--selftest [--shots DIR]` builds every screen in every language and
+  `ringfit-install.json` needs only the folder. `--selftest [--shots DIR]` builds every screen in every language and
   closes itself. The window is not stretched on a display whose scale is the system DPI: `installer/dpi.py` makes the
   process system DPI aware before Tk starts, Tk then draws the fonts at the display's scale and `dpi.px` sizes the
   paddings and wrap widths with it; the launcher does the same for its error box.
@@ -208,13 +208,13 @@ installer/            the installer: steps, CLI, window, text catalogs (text/<la
 python/               Python 3.14.9 embeddable + numpy, lz4, cryptography, cffi, pycparser (+ tkinter for the window)
 recomp/, tools/       the lifter and the build, extraction and shader scripts the steps run (copied from the repo)
 llvm/                 llvm-mingw, x86_64-only subset (Apache-2.0 with LLVM exception; mingw-w64 parts permissive)
-runtime/              libtotkrt.a, libtotkrt-v2.a and the headers the generated code and modules.c/romfs.c/patches.c
+runtime/              libringfitrt.a, libringfitrt-v2.a and the headers the generated code and modules.c/romfs.c/patches.c
                       include
-bin/                  totk_xlate.exe, hactool.exe, SDL3.dll, libopus-0.dll, ninja.exe
+bin/                  ringfit_xlate.exe, hactool.exe, SDL3.dll, libopus-0.dll, ninja.exe
 data/                 shader_list.tsv (MacNativeGames, MIT); pgo-<ver>.profdata + .json, the execution profile an
                       update's code and the runtime libraries compile with (pgo.md)
 THIRD_PARTY_NOTICES.md
-totk.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
+ringfit.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
 ```
 
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
@@ -232,7 +232,7 @@ nn::pl shared fonts). The game does not ship them. Without them it exits before 
 - Give the setup the firmware folder (`--firmware DIR`, or the window's firmware field); the Fonts step extracts them to
   `shared-fonts/` in the install folder.
 - Run `python tools/extract_fonts.py --firmware <dir>` with `.venv-py314` and the keys from `config.local.toml`, or
-  point `TOTK_SHARED_FONTS` at a folder that holds the extracted fonts.
+  point `RFA_SHARED_FONTS` at a folder that holds the extracted fonts.
 
 ## Linux release
 
@@ -240,20 +240,20 @@ nn::pl shared fonts). The game does not ship them. Without them it exits before 
 type-2 runtime: no libfuse2 needed on the host). The player makes it executable and starts it; on a Steam Deck, from
 Desktop Mode. The command-line setup needs the desktop session's display (`DISPLAY` or `WAYLAND_DISPLAY`) because preparing the
 shaders opens a window; the check step fails at once without it. Building the release also needs `make` and `pkg-config`. The bundled Tcl/Tk 9.0.4 is rebuilt with
-Xft against the sniper sysroot so Russian text uses system TrueType fonts. The setup builds the game into the folder they pick, as on Windows, and the game is `totk` there with
+Xft against the sniper sysroot so Russian text uses system TrueType fonts. The setup builds the game into the folder they pick, as on Windows, and the game is `ringfit` there with
 `libSDL3.so.0` beside it. The folder inside the AppImage:
 
 ```
 AppRun                starts python/bin/python3 -m installer.gui (no bytecode written into the read-only mount)
-totk-setup.desktop, totk-setup.png
-installer/, recomp/, tools/, data/, licenses/, THIRD_PARTY_NOTICES.md, totk.ini.example, VERSION   as on Windows
+ringfit-setup.desktop, ringfit-setup.png
+installer/, recomp/, tools/, data/, licenses/, THIRD_PARTY_NOTICES.md, ringfit.ini.example, VERSION   as on Windows
 python/               python-build-standalone 3.14 (with tkinter) + the installer's packages; a .pth puts the folder,
                       tools/ and recomp/ on sys.path
 llvm/                 LLVM 23 (clang, lld, llvm-ar) and llvm/sysroot: the files of the Steam Runtime 3 "sniper" SDK the
                       game's compile and link read (about 130 files)
-runtime/              libtotkrt.a, libtotkrt-v2.a, headers, the install-side sources, totk.png; deps/ with the Vulkan
+runtime/              libringfitrt.a, libringfitrt-v2.a, headers, the install-side sources, ringfit.png; deps/ with the Vulkan
                       headers, VMA and a static zstd
-bin/                  totk_xlate, hactool, ninja, libSDL3.so.0
+bin/                  ringfit_xlate, hactool, ninja, libSDL3.so.0
 ```
 
 - What we compile is built against the sniper sysroot (glibc 2.31): the game, hostcheck, hactool and the translator
@@ -264,7 +264,7 @@ bin/                  totk_xlate, hactool, ninja, libSDL3.so.0
   message on an older system.
 - The setup's temp folder is `.setup-temp` inside the install folder (`--temp` changes it): the AppImage is mounted
   read-only, and a Steam Deck's `/home` is often too full for the generated C while the game goes to the SD card.
-- The game keeps Mesa's shader cache in `mesa-cache` beside `totk` unless `MESA_SHADER_CACHE_DIR` is set, for the
+- The game keeps Mesa's shader cache in `mesa-cache` beside `ringfit` unless `MESA_SHADER_CACHE_DIR` is set, for the
   same reason: RADV fills its default folder in `~/.cache` up to 1 GB.
 - The window follows `LANG` for English or Russian, cancels through SIGTERM to the CLI's process group (the CLI handles
   it as Ctrl+Break on Windows) and opens the finished folder with `xdg-open`.
@@ -282,7 +282,7 @@ bin/                  totk_xlate, hactool, ninja, libSDL3.so.0
   ...`), which prints one JSON progress event per line. Tests and CI use the CLI.
 - Paths may hold any Unicode characters (a Cyrillic user name puts the temp and install folders under it). Every exe
   the setup runs or builds reads its arguments and paths as UTF-8 through an `activeCodePage` manifest: hactool
-  (our patch, [building.md](building.md)), totk.exe (`runtime/totk.rc`), ninja (upstream). The Python steps write
+  (our patch, [building.md](building.md)), ringfit.exe (`runtime/ringfit.rc`), ninja (upstream). The Python steps write
   their files and logs as UTF-8, and `build_game.py` quotes paths with spaces on its Ninja command lines.
 - A game file whose data fails its hash checks or ends early stops the setup with `check.input_damaged`, which names
   the file and asks to copy it again (`extract.DamagedFile`). A failed merge checks the base Program NCA alone to tell

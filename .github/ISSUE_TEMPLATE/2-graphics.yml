@@ -13,13 +13,13 @@ body:
     attributes:
       label: Existing issues
       options:
-        - label: I read the pinned issues and [searched open and closed issues](https://github.com/valentderah/totk-pc-recomp/issues?q=is%3Aissue) for this glitch.
+        - label: I read the pinned issues and [searched open and closed issues](https://github.com/valentderah/ringfit-pc-recomp/issues?q=is%3Aissue) for this glitch.
           required: true
   - type: input
     id: version
     attributes:
       label: Version
-      description: The title line of the settings menu (F1), for example "TotK Recomp 0.1.0, game 1.4.3".
+      description: The title line of the settings menu (F1), for example "Ring Fit Recomp 0.1.0, game 1.4.3".
     validations:
       required: true
   - type: input
@@ -69,6 +69,6 @@ body:
     id: log
     attributes:
       label: Log
-      description: Drag logs\totk.log from the folder of totk.exe into this field, from the run that showed the glitch. Copy it before you start the game again.
+      description: Drag logs\ringfit.log from the folder of ringfit.exe into this field, from the run that showed the glitch. Copy it before you start the game again.
     validations:
       required: true

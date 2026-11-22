@@ -84,13 +84,13 @@ def gating_check(work, table):
 static _Alignas(16) unsigned char test_page[4096];
 static int real_on, climb_on, high_on;
 static const char *cfg_get(const char *e) {
- if (!strcmp(e,"TOTK_REALTIME")) return real_on<0?NULL:real_on?"1":"0";
- if (!strcmp(e,"TOTK_CLIMB_FIX")) return climb_on<0?NULL:climb_on?"1":"0";
- if (!strcmp(e,"TOTK_HIGHFPS_FIX")) return high_on<0?NULL:high_on?"1":"0";
+ if (!strcmp(e,"RFA_REALTIME")) return real_on<0?NULL:real_on?"1":"0";
+ if (!strcmp(e,"RFA_CLIMB_FIX")) return climb_on<0?NULL:climb_on?"1":"0";
+ if (!strcmp(e,"RFA_HIGHFPS_FIX")) return high_on<0?NULL:high_on?"1":"0";
  return NULL;
 }
 static const void *cfg_meta(const char *e) {
- return !strcmp(e,"TOTK_REALTIME") || !strcmp(e,"TOTK_CLIMB_FIX") || !strcmp(e,"TOTK_HIGHFPS_FIX") ? e : NULL;
+ return !strcmp(e,"RFA_REALTIME") || !strcmp(e,"RFA_CLIMB_FIX") || !strcmp(e,"RFA_HIGHFPS_FIX") ? e : NULL;
 }
 static int cfg_bool(const char *e) { const char *v=cfg_get(e); return !v || strcmp(v,"0"); }
 static int plat_mem_commit(uint64_t a, size_t n) { return a==(uintptr_t)test_page && n==4096; }
@@ -172,8 +172,8 @@ def main():
     if args.exefs:
         local_check(args.exefs, table, mods)
     sets = {name: (env, default) for name, env, default in table.sets}
-    assert sets['climb'] == ('TOTK_CLIMB_FIX', 1)
-    assert sets['gears'] == ('TOTK_HIGHFPS_FIX', 1)
+    assert sets['climb'] == ('RFA_CLIMB_FIX', 1)
+    assert sets['gears'] == ('RFA_HIGHFPS_FIX', 1)
     base = mods[0][1]
     resolved = table.for_module('main', base)
     original, replacement = {}, {}

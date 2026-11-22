@@ -268,14 +268,14 @@ def playstation_icons(g, adv, layout='nintendo'):
 # ---- keyboard and mouse prompts (--prompts pc): every button the keyboard drives, drawn as the key or mouse button
 # bound to it, in the same filled-shape style. Each glyph keeps the advance of the game's own (a wider glyph runs into
 # the text of a right-aligned guide).
-# The keyboard defaults of runtime/input_map.c (input_map_reset; the totk.ini bind_ lines apply on top, pc_binds). The
+# The keyboard defaults of runtime/input_map.c (input_map_reset; the ringfit.ini bind_ lines apply on top, pc_binds). The
 # right stick is the camera, which the mouse drives; SHAKE is the key that shakes it (the mouse never does).
 PC_BINDS = {
     'A': 'e', 'B': 'lshift', 'X': 'space', 'Y': 'mouse_l', 'L': 'q', 'R': 'r', 'ZL': 'mouse_r', 'ZR': 'f',
     'PLUS': 'tab', 'MINUS': 'm', 'LEFT': '1', 'UP': '2', 'RIGHT': '3', 'DOWN': '4', 'LCLICK': 'lctrl', 'RCLICK': 'c',
     'LSTICK_UP': 'w', 'LSTICK_LEFT': 'a', 'LSTICK_DOWN': 's', 'LSTICK_RIGHT': 'd', 'SHAKE': 'g',
 }
-# What a key shows: its letter, a symbol or a short name (key names as in totk.ini; the rest show their name).
+# What a key shows: its letter, a symbol or a short name (key names as in ringfit.ini; the rest show their name).
 PC_LABELS = {
     'lshift': 'SHIFT', 'rshift': 'SHIFT', 'lctrl': 'CTRL', 'rctrl': 'CTRL', 'lalt': 'ALT', 'tab': 'TAB',
     'enter': 'ENT', 'backspace': 'BKSP', 'capslock': 'CAPS', 'insert': 'INS', 'delete': 'DEL', 'home': 'HOME',
@@ -302,7 +302,7 @@ PC_TEXT_KEYS = {'Y': 't'}
 
 
 def pc_binds(ini_text=None, text=False):
-    """PC_BINDS with the first key of each bind_<action> line of a totk.ini text over it (a line without a key entry,
+    """PC_BINDS with the first key of each bind_<action> line of a ringfit.ini text over it (a line without a key entry,
     or with key:default, keeps the default). text: the binds the button font is drawn with, where a button of
     PC_TEXT_KEYS shows its first key that is not a mouse button (PC_TEXT_KEYS's without a line)."""
     binds = dict(PC_BINDS, **(PC_TEXT_KEYS if text else {}))

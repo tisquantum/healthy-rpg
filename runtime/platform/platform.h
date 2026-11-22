@@ -368,7 +368,7 @@ uintptr_t plat_exe_base(void);                            // where the executabl
 int plat_module_of(uintptr_t addr, char *name, size_t cap, uintptr_t *base);
 #define PLAT_PATH_MAX 1024   // path buffers of the runtime
 #ifdef _WIN32
-#define PLAT_EXE_SUFFIX ".exe"   // of the programs the runtime starts (totk_xlate)
+#define PLAT_EXE_SUFFIX ".exe"   // of the programs the runtime starts (ringfit_xlate)
 #else
 #define PLAT_EXE_SUFFIX ""
 #endif
@@ -400,7 +400,7 @@ uint32_t plat_thread_id(void);                            // id of the calling t
 // A system font file with the glyphs of a catalog language ("ja", "ko", "zh-Hans", "zh-Hant"): the menu shows each
 // language's name in its own script. Copies the UTF-8 path into out; 0 when the system has none. On Linux the file is
 // the one fontconfig picks for that language (so a sandbox that installs a font where its fontconfig finds it needs no
-// code change), with TOTK_MENU_FONT overriding it and the usual distribution paths as the fallback.
+// code change), with RFA_MENU_FONT overriding it and the usual distribution paths as the fallback.
 int plat_font_path(const char *lang, char *out, size_t cap);
 // The operating system and its build ("Windows 10.0.28000") into out; 0 when unknown.
 int plat_os_version(char *out, size_t cap);

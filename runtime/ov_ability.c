@@ -95,7 +95,7 @@ static void host_ability_target(Cpu *c) {
     uint64_t k = __atomic_add_fetch(&checked, 1, __ATOMIC_RELAXED);
     const char *odd = not_live(actor);
     if (!odd) {
-        if (k == 1) rt_log("ability: first target checked (TOTK_ABILITY_GUARD=0: no check)");
+        if (k == 1) rt_log("ability: first target checked (RFA_ABILITY_GUARD=0: no check)");
         return;
     }
     uint64_t n = __atomic_add_fetch(&mismatched, 1, __ATOMIC_RELAXED);

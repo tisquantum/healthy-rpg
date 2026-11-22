@@ -1,4 +1,4 @@
-// TOTK_SYNC_AHEAD=check: what answering the game's frame wait one frame late without shadow storage would race, with
+// RFA_SYNC_AHEAD=check: what answering the game's frame wait one frame late without shadow storage would race, with
 // the wait left exact. In that form (Savage Wind's overlap) the game is told frame N is done when only N-1 is, and the
 // GPU runs N while the game builds N+1, so every byte of guest memory N's GPU work reads after its recording (or writes
 // back into guest memory) must not change between the wait for N and the next frame wait, which then waits for N; and
@@ -97,11 +97,11 @@ static int noff, nofflog;
 static uint64_t last_log_ns;
 
 VkAheadGuards vk_ahead_g;
-static uint64_t oneshot_q;   // the newest value with a samples-passed report (TOTK_SYNC_AHEAD_QUERIES)
+static uint64_t oneshot_q;   // the newest value with a samples-passed report (RFA_SYNC_AHEAD_QUERIES)
 static uint64_t n_oneshot_tex, n_oneshot_q;   // game thread: frame waits made exact up to a one-off value
 
 void vk_ahead_init(void) {
-    int check = !strcmp(cfg_value("TOTK_SYNC_AHEAD"), "check");
+    int check = !strcmp(cfg_value("RFA_SYNC_AHEAD"), "check");
     memset(&vk_ahead_g, 0, sizeof vk_ahead_g);
     if (!check && !vk_mem_shadow_on() && nvn_sync_ahead_on()) {
         VkAheadGuards *g = &vk_ahead_g;

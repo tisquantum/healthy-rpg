@@ -1,6 +1,6 @@
 # Adapted from MacNativeGames games/totk/scripts/make_romfs_patches.py @ ebe621d (MIT, Copyright (c) 2026
 # MacNativeGames contributors).
-"""Build the 60 fps RomFS overlay for TotK 1.1.0, 1.2.1 or 1.4.3 (runtime/romfs.c, TOTK_ROMFS_PATCHES).
+"""Build the 60 fps RomFS overlay for TotK 1.1.0, 1.2.1 or 1.4.3 (runtime/romfs.c, RFA_ROMFS_PATCHES).
 
 UI/LayoutArchive/Common.Product.<110 or 140>.Nin_NX_NVN.blarc.zs: the weapon / shield / material quick menus capture the game
 picture for their background when the panes C_CaptureBG_00, C_CaptureClearBG_00 and P_CaptureClearBG_00 become
@@ -13,11 +13,11 @@ left out.
 
 --aspect <w>x<h> (a game resolution of another shape than 16:9, such as 3440x1440 or 1280x800) also lays the UI out
 for that shape (tools/ultrawide_layout.py): menus keep their 16:9 proportions in the middle, full-screen backgrounds
-cover the screen and the HUD moves to the screen's corners (wider) or its top and bottom edges (narrower). totk.exe
+cover the screen and the HUD moves to the screen's corners (wider) or its top and bottom edges (narrower). ringfit.exe
 loads that overlay from romfs-patches-<w>x<h> when the game resolution is that size (runtime/romfs.c overlay_init);
 the camera's side of it is the patch set aspect (recomp/patches-v121.txt, patches-v143.txt).
 --hud 21:9 | 16:9 (with --aspect, a screen wider than that; default full) keeps the HUD within the middle 21:9 or 16:9 of
-the screen instead of its corners (totk.ini hud_width). The folder is romfs-patches-<w>x<h>-hud21x9 or -hud16x9, which
+the screen instead of its corners (ringfit.ini hud_width). The folder is romfs-patches-<w>x<h>-hud21x9 or -hud16x9, which
 runtime/romfs.c overlay_init loads in place of romfs-patches-<w>x<h> when hud_width asks for it.
 
 --prompts xbox | xbox-label: the same overlay with Xbox button icons in the game's prompts, for prompts = xbox
@@ -53,7 +53,7 @@ does, since the face buttons sit where an Xbox pad's do. Drawn from the game's o
 that shape's UI layout.
 --prompts pc: keyboard and mouse prompts, for prompts = pc (romfs-patches-pc, or romfs-patches-pc-<w>x<h> with
 --aspect): every button of the button font is drawn as the key or mouse button the keyboard defaults put on it
-(button_icons.pc_icons; --binds <totk.ini> takes the first key of its bind_ lines instead), and so are the button
+(button_icons.pc_icons; --binds <ringfit.ini> takes the first key of its bind_ lines instead), and so are the button
 guide's images (A, B, X, Y, L, ZL and the stick's two). In the font Y is T, the key that presses it next to the left
 mouse button, which is A in the game's menus (button_icons.PC_TEXT_KEYS); the button guide keeps the left button. The
 one-letter panes around the action prompt name the keys with one character of the Normal font (E, an arrow for Shift,
@@ -72,7 +72,7 @@ never seen half written and two runs for one folder do not mix their files. With
 removed first (the setup and a source build replace it). --background is the game's (runtime/romfs.c
 romfs_folders_prepare, for a folder the settings need and the install lacks): it runs at a lower priority, does
 nothing when <out> has a manifest at its start, and drops its own result when another run finished <out> first, so a
-folder a running game loaded (whose files totk.exe checks again on every open) is never written into. A .part folder
+folder a running game loaded (whose files ringfit.exe checks again on every open) is never written into. A .part folder
 left by a run that was stopped is removed by the next run for that folder once it is an hour old.
 """
 import argparse
@@ -104,7 +104,7 @@ ap.add_argument('--prompts', choices=('xbox', 'xbox-label', 'playstation', 'play
                      'X as Y), xbox-label for pad_layout = xbox or auto (the face buttons keep their letters), '
                      'playstation for the PlayStation shapes on the Nintendo layout and playstation-xbox for xbox and '
                      'auto, pc for the keyboard and mouse')
-ap.add_argument('--binds', type=Path, help='--prompts pc: a totk.ini whose bind_ lines the key icons follow')
+ap.add_argument('--binds', type=Path, help='--prompts pc: a ringfit.ini whose bind_ lines the key icons follow')
 ap.add_argument('--xbox-prompts', dest='prompts', action='store_const', const='xbox', help='the same as --prompts xbox')
 ap.add_argument('--reuse', type=Path,
                 help='an overlay folder made before: its files with the same contents are linked, not compressed again')

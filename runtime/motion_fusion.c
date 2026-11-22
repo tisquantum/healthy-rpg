@@ -76,7 +76,7 @@ struct MotionFusion {
     uint64_t calib_start_ns;            // when the attempt started (the timeout)
     char calib_pad[128];   // the controller the attempt measures (input.c pad_identity), written with the bias
     int calib_result;      // MOTION_CALIB_NONE, _DONE, _FAILED or _MOVED: the outcome the row shows between attempts
-    int persist;           // the gamepad's instance: a finished calibration is written to totk.ini
+    int persist;           // the gamepad's instance: a finished calibration is written to ringfit.ini
     // The drift tracker: the estimate (rad/s, on top of gyro_bias when gyro_calibration is on), whether it settled,
     // and the rest window it is learned from. The estimate belongs to the controller and to the bias it was learned
     // against: kept through restarts, cleared with a new controller, a new calibration or a change of
@@ -175,7 +175,7 @@ int motion_auto_bias_enabled(void) {
     unsigned v = cfg_version();
     if (on < 0 || v != seen) {
         seen = v;
-        on = cfg_bool("TOTK_GYRO_AUTO_BIAS");
+        on = cfg_bool("RFA_GYRO_AUTO_BIAS");
     }
     return on;
 }
@@ -241,23 +241,23 @@ static int drift_track(MotionFusion *m, const double acc[3], const double gyro[3
     return 1;
 }
 
-// Write the calibrated bias to totk.ini. Called with m->lock released: cfg_set takes cfg.c's own lock and cfg_save
+// Write the calibrated bias to ringfit.ini. Called with m->lock released: cfg_set takes cfg.c's own lock and cfg_save
 // rewrites the file, and neither belongs inside the sensor thread's critical section.
 static void save_bias(const double bias[3], const char *pad, double spread) {
     char buf[32];
     snprintf(buf, sizeof buf, "%.6f", bias[0]);
-    cfg_set("TOTK_GYRO_BIAS_X", buf);
+    cfg_set("RFA_GYRO_BIAS_X", buf);
     snprintf(buf, sizeof buf, "%.6f", bias[1]);
-    cfg_set("TOTK_GYRO_BIAS_Y", buf);
+    cfg_set("RFA_GYRO_BIAS_Y", buf);
     snprintf(buf, sizeof buf, "%.6f", bias[2]);
-    cfg_set("TOTK_GYRO_BIAS_Z", buf);
-    cfg_set("TOTK_GYRO_BIAS_PAD", pad);
+    cfg_set("RFA_GYRO_BIAS_Z", buf);
+    cfg_set("RFA_GYRO_BIAS_PAD", pad);
     // Saved now rather than at the menu's save tick, which may not run if the menu is closed first.
     if (cfg_save())
         rt_log("motion: gyro bias calibrated from %d samples: %.5f %.5f %.5f rad/s (spread %.4f rad/s)", CALIB_SAMPLES,
                bias[0], bias[1], bias[2], spread);
     else
-        rt_log("motion: gyro bias %.5f %.5f %.5f rad/s could not be written to totk.ini; it applies to this run only",
+        rt_log("motion: gyro bias %.5f %.5f %.5f rad/s could not be written to ringfit.ini; it applies to this run only",
                bias[0], bias[1], bias[2]);
 }
 
@@ -283,7 +283,7 @@ int motion_calibration_enabled(void) {
     unsigned v = cfg_version();
     if (on < 0 || v != seen) {
         seen = v;
-        on = cfg_bool("TOTK_GYRO_CALIBRATION");
+        on = cfg_bool("RFA_GYRO_CALIBRATION");
     }
     return on;
 }
@@ -433,7 +433,7 @@ void motion_calibrate_start(MotionFusion *m, const char *pad, uint64_t now) {
     plat_mutex_unlock(&m->lock);
 }
 
-// One axis of totk.ini; a value that is not a number leaves the axis at zero and is named in the log, so a
+// One axis of ringfit.ini; a value that is not a number leaves the axis at zero and is named in the log, so a
 // hand-edited or damaged line does not silently read as a calibrated zero.
 static double bias_value(const char *key) {
     const char *v = cfg_get(key);
@@ -448,7 +448,7 @@ static double bias_value(const char *key) {
 }
 
 void motion_bias_load(MotionFusion *m) {
-    double bias[3] = {bias_value("TOTK_GYRO_BIAS_X"), bias_value("TOTK_GYRO_BIAS_Y"), bias_value("TOTK_GYRO_BIAS_Z")};
+    double bias[3] = {bias_value("RFA_GYRO_BIAS_X"), bias_value("RFA_GYRO_BIAS_Y"), bias_value("RFA_GYRO_BIAS_Z")};
     plat_mutex_lock(&m->lock);
     memcpy(m->gyro_bias, bias, sizeof bias);
     m->bias_valid = 1;

@@ -20,10 +20,10 @@
 //   which is the submission whose motion draws read it (or a later one): its lists are recorded and run within that
 //   submission (vk_exec_draw.c vk_mvobj_execute drops a list of another fence), and the GPU finishes a submission's
 //   work, and every earlier one's, before its fence. One arena held beyond those in flight, whatever the session length.
-// The design follows MacNativeGames' TOTK_UBO_SNAPSHOT (games/totk/third_party/d2r_gfx/gfx/nvn/nvn_mtl.m usnap_take,
+// The design follows MacNativeGames' RFA_UBO_SNAPSHOT (games/totk/third_party/d2r_gfx/gfx/nvn/nvn_mtl.m usnap_take,
 // usnap_drop; MIT, Copyright (c) 2026 jhaizhou); the code is ours.
 // The copy is taken where vk_exec_record starts: at the submit call when the replay runs on the submitting thread, later
-// with TOTK_REPLAY_ASYNC; a chunked replay takes it on a recording thread while its scan runs. TOTK_UBO_SNAPSHOT=0 binds live memory as before; =ab alternates (TOTK_AB).
+// with RFA_REPLAY_ASYNC; a chunked replay takes it on a recording thread while its scan runs. RFA_UBO_SNAPSHOT=0 binds live memory as before; =ab alternates (RFA_AB).
 #include <stdlib.h>
 #include <string.h>
 
@@ -148,7 +148,7 @@ static void collect(const op_hdr *h, int depth) {
             const p_bind_buf *b = a;
             if (b->addr && b->size) {
                 uint64_t n = b->size < MAX_RANGE ? b->size : MAX_RANGE;
-                // TOTK_MVPREV_CHECK: the vertex stage's object and bone blocks, also the game's other copy on either
+                // RFA_MVPREV_CHECK: the vertex stage's object and bone blocks, also the game's other copy on either
                 // side, which still holds last frame's (vk_mvprev.c compares it with the last-frame copy)
                 uint64_t step = vk_mvprev_step(b->stage, b->index, b->size);
                 uint32_t host = b->stage == 0 && (b->index == 1 || vk_mvprev_kept(b->index));

@@ -5,13 +5,13 @@
 // host. Stub rule: queries and initialisation succeed with neutral values, data paths stop with a named fatal.
 //
 // Environment:
-//   TOTK_LANG=<Switch language code>   the game's language as given ("ja", "en-GB", "zh-Hant", ...)
-//   TOTK_LOCALE=<BCP 47 tag>           else the language for this locale ("pt-BR"), else the Windows user locale;
+//   RFA_LANG=<Switch language code>   the game's language as given ("ja", "en-GB", "zh-Hant", ...)
+//   RFA_LOCALE=<BCP 47 tag>           else the language for this locale ("pt-BR"), else the Windows user locale;
 //                                      a language the game does not ship becomes en-US
-//   TOTK_OPERATION_MODE=docked|handheld   operation and performance mode reported to the game (default docked)
-//   TOTK_ASSUME_FOCUS=1|0              1 (default, the Game tab's row): GetCurrentFocusState always reports in focus,
+//   RFA_OPERATION_MODE=docked|handheld   operation and performance mode reported to the game (default docked)
+//   RFA_ASSUME_FOCUS=1|0              1 (default, the Game tab's row): GetCurrentFocusState always reports in focus,
 //                                      whatever the window says; 0: out of focus while the window is, as on a Switch
-//   TOTK_SHARED_FONTS=<dir>            nn::pl shared fonts (tools/extract_fonts.py output), default
+//   RFA_SHARED_FONTS=<dir>            nn::pl shared fonts (tools/extract_fonts.py output), default
 //                                      <romfs>/../../firmware/shared-fonts
 #include <ctype.h>
 #include <stdio.h>
@@ -38,15 +38,15 @@ static void need(int ok, const char *what) {
 static const char *caller(Cpu *c, char *buf, int n) { return ldr_describe(c->x[30] - 4, buf, n); }
 
 // ==== nn::oe (services.c)
-// TOTK_OPERATION_MODE, read once: 1 handheld (OperationMode 0, PerformanceMode Normal 0), 0 docked (1, Boost 1).
+// RFA_OPERATION_MODE, read once: 1 handheld (OperationMode 0, PerformanceMode Normal 0), 0 docked (1, Boost 1).
 int ov_handheld(void) {
     static volatile int32_t v = -1;
     int32_t h = v;
     if (h < 0) {
-        const char *e = cfg_value("TOTK_OPERATION_MODE");
+        const char *e = cfg_value("RFA_OPERATION_MODE");
         if (!strcmp(e, "docked")) h = 0;
         else if (!strcmp(e, "handheld")) h = 1;
-        else rt_fatal("TOTK_OPERATION_MODE must be docked or handheld, not '%s'", e);
+        else rt_fatal("RFA_OPERATION_MODE must be docked or handheld, not '%s'", e);
         if (plat_cas32(&v, h, -1) == -1)
             rt_log("oe: operation mode reported to the game: %s", h ? "handheld (performance normal)"
                                                                   : "docked (performance boost)");
@@ -88,21 +88,21 @@ static const char *switch_language(const char *tag) {
     return "en-US";
 }
 
-// The game's language as a Switch language code (TOTK_LANG, else TOTK_LOCALE, else the Windows user locale). TotK
+// The game's language as a Switch language code (RFA_LANG, else RFA_LOCALE, else the Windows user locale). TotK
 // accepts "zh-Hans" and "zh-Hant" for Chinese and falls back to Japanese for "zh-CN" and "zh-TW", so those two
-// spellings, which older totk.ini files and menus wrote, are mapped to them.
+// spellings, which older ringfit.ini files and menus wrote, are mapped to them.
 const char *ov_language(void) {
     static const char *const codes[] = {"ja", "en-US", "fr", "de", "it", "es", "ko", "nl", "pt", "ru",
                                         "en-GB", "fr-CA", "es-419", "zh-Hans", "zh-Hant", "pt-BR"};
-    const char *code = cfg_get("TOTK_LANG");   // no fixed default: TOTK_LOCALE or the Windows user locale decides when unset
+    const char *code = cfg_get("RFA_LANG");   // no fixed default: RFA_LOCALE or the Windows user locale decides when unset
     if (code && *code) {
         if (!strcmp(code, "zh-CN")) return "zh-Hans";
         if (!strcmp(code, "zh-TW")) return "zh-Hant";
         for (size_t i = 0; i < sizeof codes / sizeof *codes; i++)
             if (!strcmp(code, codes[i])) return codes[i];
-        rt_fatal("TOTK_LANG '%s' is not a Switch language code", code);
+        rt_fatal("RFA_LANG '%s' is not a Switch language code", code);
     }
-    const char *tag = cfg_get("TOTK_LOCALE");
+    const char *tag = cfg_get("RFA_LOCALE");
     char sys[85] = "en-US";
     if (!tag || !*tag) {
         if (*plat_user_locale()) snprintf(sys, sizeof sys, "%s", plat_user_locale());
@@ -117,6 +117,40 @@ static void ov_desired_language(Cpu *c) {
     uint64_t v = 0;
     memcpy(&v, code, strlen(code));
     ret_x(c, v);
+}
+
+// ==== nn::settings language codes: the system's fixed table of nn::settings::Language to its LanguageCode, which
+// the SDK reads from the settings service (MakeLanguageCode). SDK 9.3 games (Ring Fit Adventure) compare codes with it.
+static const char *const language_codes[] = {
+    "ja", "en-US", "fr", "de", "it", "es", "zh-CN", "ko", "nl", "pt", "ru", "zh-TW", "en-GB", "fr-CA", "es-419",
+    "zh-Hans", "zh-Hant", "pt-BR",
+};
+
+static uint64_t language_code(uint64_t language) {
+    if (language >= sizeof language_codes / sizeof *language_codes)
+        rt_fatal("nn::settings: unknown Language %llu", (unsigned long long)language);
+    uint64_t v = 0;
+    memcpy(&v, language_codes[language], strlen(language_codes[language]));
+    return v;
+}
+
+// LanguageCode LanguageCode::Make(Language): char[8] in x0
+static void ov_language_make(Cpu *c) { ret_x(c, language_code((uint32_t)arg_x(c, 0))); }
+
+// bool operator==(const LanguageCode &, const Language &)
+static void ov_language_eq_code(Cpu *c) {
+    const uint64_t *code = arg_p(c, 0);
+    const uint32_t *language = arg_p(c, 1);
+    if (!code || !language) rt_fatal("nn::settings::operator==: null argument");
+    ret_x(c, *code == language_code(*language));
+}
+
+// bool operator==(const Language &, const LanguageCode &)
+static void ov_language_eq_lang(Cpu *c) {
+    const uint32_t *language = arg_p(c, 0);
+    const uint64_t *code = arg_p(c, 1);
+    if (!code || !language) rt_fatal("nn::settings::operator==: null argument");
+    ret_x(c, *code == language_code(*language));
 }
 
 static void ov_oe_initialize(Cpu *c) { (void)c; rt_log("oe: application environment: a local host process"); }
@@ -156,7 +190,7 @@ static void ov_focus_mode(Cpu *c) {
 // mode 2: on a Switch the system then suspends the whole process while it is out of focus and sends Resume when it
 // returns. Here only the game's main thread stops (it waits in PopNotificationMessage for the next message) while its
 // loader threads, audio and clocks run on, and a load interrupted that way was seen to never finish (Linux, 1.4.3).
-// So TOTK_ASSUME_FOCUS=1, the default, keeps it at 1, as MacNativeGames does; with 0 it follows the window through
+// So RFA_ASSUME_FOCUS=1, the default, keeps it at 1, as MacNativeGames does; with 0 it follows the window through
 // oe_set_focus. The caller of oe_set_focus also pushes OE_MSG_FOCUS_STATE_CHANGED.
 //
 // The setting is read on every focus change rather than once at start: a focus change is rare, the lookup is a short
@@ -164,7 +198,7 @@ static void ov_focus_mode(Cpu *c) {
 // a restart.
 static volatile int32_t focus_state = 1;
 void oe_set_focus(int in_focus) {
-    plat_xchg32(&focus_state, in_focus || atoi(cfg_value("TOTK_ASSUME_FOCUS")) ? 1 : 2);
+    plat_xchg32(&focus_state, in_focus || atoi(cfg_value("RFA_ASSUME_FOCUS")) ? 1 : 2);
 }
 static void ov_focus_state(Cpu *c) { ret_x(c, (uint64_t)focus_state); }
 
@@ -514,6 +548,36 @@ static void ov_open_user(Cpu *c) {
     ret_x(c, (uint64_t)ok);
 }
 
+// Result OpenUser(UserHandle *out, const Uid &): SDK 9.3 games (Ring Fit Adventure) open the user they listed
+static void ov_open_user_uid(Cpu *c) {
+    UserHandle *out = arg_p(c, 0);
+    plat_mutex_lock(&account_lock);
+    load_uid();
+    int ok = out && same_uid(arg_p(c, 1));
+    for (int i = 0; i < 64 && ok; i++)
+        if (!tokens[i]) {
+            tokens[i] = next_token++;
+            *out = (UserHandle){local, tokens[i]};
+            break;
+        } else if (i == 63) ok = 0;
+    plat_mutex_unlock(&account_lock);
+    ret_x(c, ok ? 0 : ACCOUNT_R_INVALID);
+}
+
+// Result ListAllUsers(int *count, Uid *out, int max) and ListQualifiedUsers (same arguments): the one local user
+static void ov_list_users(Cpu *c) {
+    int32_t *count = arg_p(c, 0);
+    Uid *out = arg_p(c, 1);
+    int max = (int)arg_x(c, 2);
+    if (!count) { ret_x(c, ACCOUNT_R_INVALID); return; }
+    plat_mutex_lock(&account_lock);
+    load_uid();
+    *count = out && max > 0;
+    if (*count) out[0] = local;
+    plat_mutex_unlock(&account_lock);
+    ret_x(c, 0);
+}
+
 // void CloseUser(const UserHandle &)
 static void ov_close_user(Cpu *c) {
     const UserHandle *h = arg_p(c, 0);
@@ -783,7 +847,7 @@ static void ov_user_difference(Cpu *c) {
 // a BFTTF header at the start and returns NULL for an encoded payload. The face then gets no name, SetFont fails, and
 // the text draws the previous face's glyphs with the failed face's metrics (the CJK ellipsis above the line; MNG
 // shared_font.c load decodes the same way since its pull request #2145). The load state is always Loaded: the game
-// spins until it is, so missing files stop with a named fatal at Address/Size instead of a hang. TOTK_SHARED_FONTS=<dir> overrides <romfs>/../../firmware/shared-fonts.
+// spins until it is, so missing files stop with a named fatal at Address/Size instead of a hang. RFA_SHARED_FONTS=<dir> overrides <romfs>/../../firmware/shared-fonts.
 #define SHARED_FONT_TYPES 6
 #define BFTTF_MAGIC 0x7f9a0218u
 static const char *const font_files[SHARED_FONT_TYPES] = {
@@ -792,10 +856,10 @@ static const char *const font_files[SHARED_FONT_TYPES] = {
 static struct { PlatMutex lock; const uint8_t *file[SHARED_FONT_TYPES]; uint64_t size[SHARED_FONT_TYPES]; } fonts;
 
 const char *ov_shared_font_dir(char *buf, size_t n) {
-    const char *e = cfg_get("TOTK_SHARED_FONTS");
+    const char *e = cfg_get("RFA_SHARED_FONTS");
     if (e && *e) snprintf(buf, n, "%s", e);
     else {
-        char exe[PLAT_PATH_MAX], probe[PLAT_PATH_MAX + 40];   // shared-fonts next to totk.exe (tools/package_build.py), else the repo's
+        char exe[PLAT_PATH_MAX], probe[PLAT_PATH_MAX + 40];   // shared-fonts next to ringfit.exe (tools/package_build.py), else the repo's
         int len = plat_exe_path(exe, sizeof exe);
         char *cut = len && len < sizeof exe ? plat_last_sep(exe) : NULL;
         if (cut) *cut = 0;
@@ -834,7 +898,7 @@ static const uint8_t *font_data(Cpu *c, const char *fn, int64_t t) {
         FILE *f = fopen(path, "rb");
         if (!f)
             rt_fatal("nn::pl::%s(%lld) from %s: no shared font %s (needed for Chinese and Korean text); run "
-                     "tools/extract_fonts.py --firmware <firmware NCA dir> or set TOTK_SHARED_FONTS", fn, (long long)t,
+                     "tools/extract_fonts.py --firmware <firmware NCA dir> or set RFA_SHARED_FONTS", fn, (long long)t,
                      caller(c, lr, sizeof lr), path);
         plat_fseek64(f, 0, SEEK_END);
         int64_t len = plat_ftell64(f);
@@ -870,6 +934,9 @@ static void ov_font_size(Cpu *c) {
 }
 
 // ==== registration
+HOST_OVERRIDE("_ZN2nn8settings12LanguageCode4MakeENS0_8LanguageE", ov_language_make);
+HOST_OVERRIDE("_ZN2nn8settingseqERKNS0_12LanguageCodeERKNS0_8LanguageE", ov_language_eq_code);
+HOST_OVERRIDE("_ZN2nn8settingseqERKNS0_8LanguageERKNS0_12LanguageCodeE", ov_language_eq_lang);
 HOST_OVERRIDE("_ZN2nn2oe10InitializeEv", ov_oe_initialize);
 HOST_OVERRIDE("_ZN2nn2oe18GetDesiredLanguageEv", ov_desired_language);
 HOST_OVERRIDE("_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", ov_performance_config);
@@ -931,6 +998,9 @@ HOST_OBSERVER("nnMain", obs_main);
 HOST_OVERRIDE("_ZN2nn7account10InitializeEv", ov_account_initialize);
 HOST_OVERRIDE("_ZN2nn7account22TryOpenPreselectedUserEPNS0_10UserHandleE", ov_open_user);
 HOST_OVERRIDE("_ZN2nn7account9CloseUserERKNS0_10UserHandleE", ov_close_user);
+HOST_OVERRIDE("_ZN2nn7account8OpenUserEPNS0_10UserHandleERKNS0_3UidE", ov_open_user_uid);
+HOST_OVERRIDE("_ZN2nn7account12ListAllUsersEPiPNS0_3UidEi", ov_list_users);
+HOST_OVERRIDE("_ZN2nn7account18ListQualifiedUsersEPiPNS0_3UidEi", ov_list_users);
 HOST_OVERRIDE("_ZN2nn7account9GetUserIdEPNS0_3UidERKNS0_10UserHandleE", ov_user_id);
 HOST_OVERRIDE("_ZN2nn7account16GetUserExistenceEPbRKNS0_3UidE", ov_user_existence);
 HOST_OVERRIDE("_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE", ov_nickname);

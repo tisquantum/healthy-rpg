@@ -143,7 +143,7 @@ static bool create(VkCtx *c, uint32_t ow, uint32_t oh) {
     FfxFsr3UpscalerContextDescription cd = {};
     TRY(ffxGetInterfaceVK(&cd.backendInterface, ffxGetDeviceVK(&dc), F.scratch, n, CONTEXTS), "the backend");
     // HDR: the scene's linear light. Render-size motion vectors without the jitter (the defaults), standard depth with a
-    // finite far plane. TOTK_FSR3_DEBUG=1: the SDK's checks of the inputs, in the log.
+    // finite far plane. RFA_FSR3_DEBUG=1: the SDK's checks of the inputs, in the log.
     cd.flags = FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE | FFX_FSR3UPSCALER_ENABLE_DYNAMIC_RESOLUTION |
                (rt_knob("FSR3_DEBUG", "0") ? FFX_FSR3UPSCALER_ENABLE_DEBUG_CHECKING : 0);
     cd.maxRenderSize = {ow, oh};
@@ -244,7 +244,7 @@ extern "C" int fsr3_dispatch(VkCommandBuffer cb, const Fsr3Frame *f) {
     dd.cameraFar = f->far_m;
     dd.cameraFovAngleVertical = f->fov_y;
     dd.viewSpaceToMetersFactor = 1.0f;     // (TotK's units are meters)
-    static int view = -1;                  // TOTK_FSR3_VIEW=1: FSR's own debug view of its inputs and state
+    static int view = -1;                  // RFA_FSR3_VIEW=1: FSR's own debug view of its inputs and state
     if (view < 0) view = rt_knob("FSR3_VIEW", "0");
     if (view) dd.flags |= FFX_FSR3UPSCALER_DISPATCH_DRAW_DEBUG_VIEW;
     FfxErrorCode e = ffxFsr3UpscalerContextDispatch(&F.ctx, &dd);

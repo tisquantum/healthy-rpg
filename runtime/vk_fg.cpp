@@ -19,7 +19,7 @@
 // 3. vk_fg_generate at the end of the submission that drew the window texture: the optical flow over the HUD-less
 //    picture, then the interpolation between the last frame and this one, with this frame's window texture as the
 //    picture with the HUD, into an RGBA8 image holding bytes as the window texture does (sRGB transfer function).
-// The present (vk_backend.c present_pair) shows it before the frame, through vk_fg_present_gen (TOTK_FG_TEST shows it, or
+// The present (vk_backend.c present_pair) shows it before the frame, through vk_fg_present_gen (RFA_FG_TEST shows it, or
 // the picture before the HUD, in place of the frame instead, for checks only).
 #include "vk_fg.h"
 #include "vk_fsr3.h"
@@ -104,7 +104,7 @@ static struct {
     uint64_t frame_id, last_prep_ns, made;
     // settings read at start (vk_fg_init)
     int workers, sync_ahead, hdr, test, debug, times;
-    uint64_t shot_at;               // TOTK_FG_SHOT: the first present shot, or (shot_w) the first after that world time
+    uint64_t shot_at;               // RFA_FG_SHOT: the first present shot, or (shot_w) the first after that world time
     int64_t shot_w;
     char shot_dir[260];
     unsigned said;                  // vk_fg_wanted's reasons logged (bits)
@@ -260,7 +260,7 @@ extern "C" VkFgEngine vk_fg_engine(void) {
     static volatile unsigned seen;   // the cfg_version read, + 1 (0: never)
     unsigned v = cfg_version();
     if (__atomic_load_n(&seen, __ATOMIC_ACQUIRE) != v + 1) {
-        const char *s = cfg_value("TOTK_FRAME_GEN");
+        const char *s = cfg_value("RFA_FRAME_GEN");
         int n = !strcmp(s, "fsr3") ? VK_FG_FSR3 : VK_FG_OFF;
         static char said[16];
         if (strncmp(said, s, sizeof said - 1)) {
@@ -283,7 +283,7 @@ static void start(void) {
     if (!c) return;
     // The first contexts at the output size from the settings; vk_fg_prepare makes them again for the real scene
     uint32_t w = 1920, h = 1080;
-    sscanf(cfg_value("TOTK_OUTPUT_RES"), "%ux%u", &w, &h);
+    sscanf(cfg_value("RFA_OUTPUT_RES"), "%ux%u", &w, &h);
     if (w < 64 || h < 64 || w > 16384 || h > 16384) w = 1920, h = 1080;
     FgConfig cf = {w, h, w, h, VK_FORMAT_R8G8B8A8_UNORM, 0, 0};
     if (!create(c, &cf)) {
@@ -294,16 +294,16 @@ static void start(void) {
         return;
     }
     g.win_fmt = VK_FORMAT_R8G8B8A8_UNORM;
-    g.workers = cfg_int("TOTK_REPLAY_WORKERS");
-    g.sync_ahead = cfg_bool("TOTK_SYNC_AHEAD") && strcmp(cfg_value("TOTK_SYNC_AHEAD"), "check") != 0;   // check: exact
+    g.workers = cfg_int("RFA_REPLAY_WORKERS");
+    g.sync_ahead = cfg_bool("RFA_SYNC_AHEAD") && strcmp(cfg_value("RFA_SYNC_AHEAD"), "check") != 0;   // check: exact
     g.hdr = vk_hdr_wanted();
-    g.test = knob_int("TOTK_FG_TEST");
-    g.debug = knob_int("TOTK_FG_DEBUG");
-    g.times = !cfg_get("TOTK_FG_TIMES") || knob_int("TOTK_FG_TIMES");
-    const char *sh = cfg_get("TOTK_FG_SHOT");
+    g.test = knob_int("RFA_FG_TEST");
+    g.debug = knob_int("RFA_FG_DEBUG");
+    g.times = !cfg_get("RFA_FG_TIMES") || knob_int("RFA_FG_TIMES");
+    const char *sh = cfg_get("RFA_FG_SHOT");
     if (sh && (sh[0] == 'w' || sh[0] == 'W')) g.shot_w = (int64_t)(atof(sh + 1) * 1e6);
-    else g.shot_at = (uint64_t)knob_int("TOTK_FG_SHOT");
-    const char *d = cfg_get("TOTK_FG_SHOT_DIR");
+    else g.shot_at = (uint64_t)knob_int("RFA_FG_SHOT");
+    const char *d = cfg_get("RFA_FG_SHOT_DIR");
     snprintf(g.shot_dir, sizeof g.shot_dir, "%s", d && *d ? d : ".");
     g.cpu_us = (uint32_t *)calloc(CPU_RING, sizeof *g.cpu_us);
     if (g.times) {
@@ -312,9 +312,9 @@ static void start(void) {
         if (vkCreateQueryPool(c->device, &qi, NULL, &g.qp) != VK_SUCCESS) g.qp = VK_NULL_HANDLE;
     }
     rt_log("fg: FSR 3 frame interpolation contexts created at %ux%u (FidelityFX SDK 1.1.4)%s%s", w, h,
-           g.test == 1 ? "; TOTK_FG_TEST=1: the generated frame is shown in place of the game's"
-           : g.test == 2 ? "; TOTK_FG_TEST=2: the picture before the HUD is shown in place of the game's" : "",
-           g.debug ? "; TOTK_FG_DEBUG: the SDK's debug view" : "");
+           g.test == 1 ? "; RFA_FG_TEST=1: the generated frame is shown in place of the game's"
+           : g.test == 2 ? "; RFA_FG_TEST=2: the picture before the HUD is shown in place of the game's" : "",
+           g.debug ? "; RFA_FG_DEBUG: the SDK's debug view" : "");
 }
 
 extern "C" void vk_fg_init(void) {
@@ -639,8 +639,8 @@ extern "C" int vk_fg_hudless(VkCommandBuffer cb, VkImage src, VkFormat fmt, uint
     return 1;
 }
 
-// ---- shots (TOTK_FG_SHOT=<frame>): the window texture, the generated and the HUD-less picture of three frames from
-// there, as PNGs in TOTK_FG_SHOT_DIR (fg_<frame>_real.png, _gen.png, _hudless.png)
+// ---- shots (RFA_FG_SHOT=<frame>): the window texture, the generated and the HUD-less picture of three frames from
+// there, as PNGs in RFA_FG_SHOT_DIR (fg_<frame>_real.png, _gen.png, _hudless.png)
 struct Shot {
     VkBuffer buf;
     VmaAllocation mem;

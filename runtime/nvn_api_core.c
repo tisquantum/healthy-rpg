@@ -200,17 +200,47 @@ NVN_API(nvnDeviceInitialize) {
     memset(o, 0, sizeof *o);
     o->magic = DEV_MAGIC;
     o->flags = b->flags;
+    // A new device is in NVN_DEPTH_MODE_NEAR_IS_MINUS_W (the value 0 the memset leaves): clip space runs from -w to w,
+    // as in OpenGL. TotK calls SetDepthMode(NEAR_IS_ZERO) at start and never sees the default; Ring Fit Adventure
+    // never calls it and its full-screen blits give z = -1, which Vulkan's 0..w clip volume throws away (a black
+    // window). The pipelines of a device left in this mode take negativeOneToOne (vk_pipeline.c, depth clip control).
+    __atomic_store_n(&depth_minus_w, 1, __ATOMIC_RELAXED);
     NVN_LOG("DeviceInitialize %p flags %#x, back end %s", (void *)o, o->flags, gfx_backend()->name);
     ret_x(c, 1);
 }
 // void nvnDeviceFinalize(NVNdevice *d)
 NVN_API(nvnDeviceFinalize) { ((dev_t_ *)arg_p(c, 0))->magic = 0; }
+// The NVN API version (device properties 0 and 1) the game was built against. A game compares the major version for
+// equality and the minor for at least its header's value, and quits graphics bring-up otherwise. devinfo carries
+// TotK's 55.15 (SDK 20.5); an SDK 9 game (Ring Fit Adventure, NintendoSDK_NVN-9_3_0) checks for 53.312. The SDK's
+// version string in the loaded sdk module decides; the 53 ABI differs from 55 in places the front end does not
+// model yet, which show up as their own failures past this point.
+static int nvn_sdk_major(void) {
+    static int major = -1;
+    if (major >= 0) return major;
+    major = 0;
+    static const char tag[] = "NintendoSDK_NVN-";
+    for (int i = 0; i < ldr_count() && !major; i++) {
+        const RtLoaded *m = ldr_module(i);
+        if (strcmp(m->name, "sdk")) continue;
+        const char *p = (const char *)(uintptr_t)m->base, *end = p + m->size - sizeof tag;
+        for (; p < end; p++)
+            if (*p == 'N' && !memcmp(p, tag, sizeof tag - 1)) {
+                major = atoi(p + sizeof tag - 1);
+                break;
+            }
+    }
+    rt_log("nvn: sdk module reports NVN of SDK %d; API version %s", major, major == 9 ? "53.312" : "55.15");
+    return major;
+}
+
 // void nvnDeviceGetInteger(const NVNdevice *d, NVNdeviceInfo what, int *out)
 NVN_API(nvnDeviceGetInteger) {
     unsigned w = (unsigned)arg_x(c, 1);
     int *out = arg_p(c, 2);
     if (w >= sizeof devinfo / sizeof *devinfo) rt_fatal("nvn: unsupported NVN device property %#x", w);
     *out = devinfo[w];
+    if (w <= 1 && nvn_sdk_major() == 9) *out = w ? 312 : 53;
     NVN_LOG("DeviceGetInteger %#x -> %d", w, *out);
 }
 // NVNboolean nvnDeviceRegisterFastClearColor{,i,ui}(NVNdevice *d, const T *color, NVNformat format), ...Depth(d, float):
@@ -275,7 +305,7 @@ NVN_API(nvnMemoryPoolBuilderSetStorage) {
 NVN_API(nvnMemoryPoolBuilderSetFlags) { ((pool_builder_t *)arg_p(c, 0))->flags = (uint32_t)arg_x(c, 1); }
 // NVNboolean nvnMemoryPoolInitialize(NVNmemoryPool *p, const NVNmemoryPoolBuilder *b)
 // Pool setup imports, mirrors and maps memory in the back end (the driver, VirtualAlloc): up to 20 ms on the game's
-// loader threads, which held a virtual core through it while job workers waited (TOTK_CORE_DIAG). The thread gives
+// loader threads, which held a virtual core through it while job workers waited (RFA_CORE_DIAG). The thread gives
 // the core up, as for any blocking host call.
 NVN_API(nvnMemoryPoolInitialize) {
     NVN_BLOCKING();
@@ -478,7 +508,7 @@ NVN_API(nvnQueueFenceSync) {
     s->fenced = 1;
     s->fence = nvn_fence_last();
 }
-// TOTK_SYNC_AHEAD=1: one more frame in flight. Each frame the game waits (one nvnSyncWait, frame_wait_lr) for
+// RFA_SYNC_AHEAD=1: one more frame in flight. Each frame the game waits (one nvnSyncWait, frame_wait_lr) for
 // the frame it presented last; on the Switch that work is long done by then, here it is still in the replay and on the
 // GPU (about 11 ms from the submit), and the wait sets the frame time. With the switch on, that wait, and only that
 // one, waits for the frame before it instead. What the game reads back of GPU results after the wait can then be a
@@ -491,7 +521,7 @@ NVN_API(nvnQueueFenceSync) {
 // - shadow off (in place, Savage Wind's form): the GPU reads the game's own memory; the back end's guards (vk_ahead.c
 //   vk_ahead_init) keep its GPU-timeline reads off memory the game writes after the wait, and a value whose result the
 //   game reads at once (vk_ahead_oneshot: a one-off small target, a samples-passed report with
-//   TOTK_SYNC_AHEAD_QUERIES) is waited for, only up to that value.
+//   RFA_SYNC_AHEAD_QUERIES) is waited for, only up to that value.
 // pa_fence: the newest fence at the latest present and the one before, present thread only for writes. pa_guard: the
 // newest value the game was told is done early.
 static uint64_t pa_fence[2], pa_guard;
@@ -502,33 +532,33 @@ static uint64_t frame_wait_lr(void) {
     if (rt_game_version == 110) return 0x7000b39aa4ull;
     return rt_game_version == 121 ? 0x7000b23dfcull : rt_game_version == 143 ? 0x70002db99cull : 0;
 }
-// TOTK_SYNC_AHEAD=check (vk_ahead.c): the wait stays exact; the presents and the wait note what the one-frame-late
+// RFA_SYNC_AHEAD=check (vk_ahead.c): the wait stays exact; the presents and the wait note what the one-frame-late
 // wait would have waited for, and the back end counts what that would have raced. sync_mode: 0 off, 1 on, 2 check.
 static int sync_mode(void) {
     static int mode = -1;
     if (mode < 0) {
-        const char *v = cfg_value("TOTK_SYNC_AHEAD");
+        const char *v = cfg_value("RFA_SYNC_AHEAD");
         int on = strcmp(v, "0") != 0 && strcmp(v, "check") != 0, check = !strcmp(v, "check");
         // In place (no shadow storage) the guards cover the VRAM mirrors' copies; with memory = import the GPU reads
-        // vertex, index and storage data straight from the game's memory, and a check run (TOTK_MEMORY=import,
+        // vertex, index and storage data straight from the game's memory, and a check run (RFA_MEMORY=import,
         // islands) saw the game rewrite ~10 KiB of them a frame after the wait, particles mostly.
         if (on && !vk_mem_shadow_on() && !vk_mem_mirror_on()) {
-            rt_log("nvn: TOTK_SYNC_AHEAD needs shadow storage or the VRAM mirrors (memory = import reads the game's "
+            rt_log("nvn: RFA_SYNC_AHEAD needs shadow storage or the VRAM mirrors (memory = import reads the game's "
                    "vertex and storage data in place); the game waits for the GPU as before");
             on = 0;
         }
         if ((on || check) && !frame_wait_lr()) {
-            rt_log("nvn: TOTK_SYNC_AHEAD: no frame wait site is known for this game version; the game waits for the "
+            rt_log("nvn: RFA_SYNC_AHEAD: no frame wait site is known for this game version; the game waits for the "
                    "GPU as before");
             on = check = 0;
         }
-        // The depth query patch (set qstamp, patches-v143.txt) is switched by TOTK_SYNC_AHEAD too: a refused switch
+        // The depth query patch (set qstamp, patches-v143.txt) is switched by RFA_SYNC_AHEAD too: a refused switch
         // leaves the game's own frame number check, as with the switch off.
         if (!on) rt_patch_switch(rt_patch_set("qstamp"), 0);
         // The Vulkan back end decides the mode while it starts (vk_memory.c mirror_mode), after it knows whether shadow
         // storage is on, before the game's first present or wait.
         if (on)
-            rt_log("nvn: TOTK_SYNC_AHEAD: a wait for the frame presented last waits for the frame before it (%s)",
+            rt_log("nvn: RFA_SYNC_AHEAD: a wait for the frame presented last waits for the frame before it (%s)",
                    vk_mem_shadow_on() ? "shadow storage" : "in place, with the back end's guards");
         mode = on ? 1 : check ? 2 : 0;
     }
@@ -553,7 +583,7 @@ NVN_API(nvnSyncWait) {
     uint64_t want = s->fence, lag = s->fence;
     // Only the game's per-frame wait lags, and not a poll (timeout 0).
     int mode = timeout && c->x[30] == frame_wait_lr() ? sync_mode() : 0, behind = b->fence_done() < want;
-    // The detector (vk_ahead.c): check mode, or the switch on with TOTK_SYNC_AHEAD_CHECK=1.
+    // The detector (vk_ahead.c): check mode, or the switch on with RFA_SYNC_AHEAD_CHECK=1.
     int det = mode && vk_ahead_on;
     if (det) vk_ahead_frame_entry();
     // check: every frame as if the GPU were behind (the question is what the game writes, not this machine's timing)
@@ -687,12 +717,12 @@ NVN_API(nvnQueueFinish) {
 // the replay, and that frame draws other objects' matrices (phantom rocks, flat far field).
 // The guard makes the producer wait, at its commit point, until the newest submit has been replayed and completed.
 // lod_entered / lod_issued count submits that entered QueueSubmitCommands / reached the back end; lod_fence holds
-// the fence of the last LOD_RING. TOTK_LOD_GUARD=0 turns the wait off.
+// the fence of the last LOD_RING. RFA_LOD_GUARD=0 turns the wait off.
 #define LOD_RING 64
 static uint64_t lod_entered, lod_issued, lod_fence[LOD_RING];
 
 // void nvnQueueSubmitCommands(NVNqueue *q, int n, const NVNcommandHandle *handles): replayed on this thread with its
-// core given up (section 2.2), or queued for the replay thread (TOTK_REPLAY_ASYNC, vk_backend.c); the newest fence
+// core given up (section 2.2), or queued for the replay thread (RFA_REPLAY_ASYNC, vk_backend.c); the newest fence
 // value is what QueueFenceSync records. With the queue the fence covers replay and GPU, so the LOD guard below waits
 // for both.
 NVN_API(nvnQueueSubmitCommands) {
@@ -732,7 +762,7 @@ static void obs_release_read(Cpu *c) {
     if (lr != 0x70008c70c8ull) return;
     static int on = -1;
     if (on < 0) {
-        on = cfg_bool("TOTK_LOD_GUARD");
+        on = cfg_bool("RFA_LOD_GUARD");
     }
     if (!on || *(volatile uint8_t *)(uintptr_t)(obj + 0x528) != *(volatile uint8_t *)(uintptr_t)(obj + 0x529)) return;
     uint64_t e = __atomic_load_n(&lod_entered, __ATOMIC_SEQ_CST);

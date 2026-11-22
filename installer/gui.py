@@ -8,7 +8,7 @@ display's DPI (installer/dpi.py): fonts and paddings grow with the scale, so Win
 
     --selftest [--shots DIR]   build every screen in every language and close by itself (PNG per screen with --shots)
     --lang en|ru|pt-BR|zh-Hans|de|fr|es|it|nl|ja|ko window language (default: the Windows display language)
-    --rebuild DIR              rebuild the install folder DIR for its mods (totk.exe starts this, build-cache/rebuild.txt):
+    --rebuild DIR              rebuild the install folder DIR for its mods (ringfit.exe starts this, build-cache/rebuild.txt):
                                the run starts at once with that folder, and the game starts again when it succeeds
 """
 import argparse
@@ -137,8 +137,8 @@ class App:
         self.fitted = None               # the (width, height) fit last gave the window
 
         root.title(self.cat('ui.title'))
-        icon = layout.runtime / 'totk.ico'
-        png = layout.runtime / 'totk.png'   # Tk loads no .ico off Windows; the Linux release converts it
+        icon = layout.runtime / 'ringfit.ico'
+        png = layout.runtime / 'ringfit.png'   # Tk loads no .ico off Windows; the Linux release converts it
         if os.name == 'nt' and icon.is_file():
             root.iconbitmap(default=str(icon))
         elif png.is_file():
@@ -692,7 +692,7 @@ class App:
     def start_game(self):
         """Starts the game of the install folder and closes the window."""
         dest = Path(self.vars['dest'].get().strip())
-        exe = dest / ('totk.exe' if os.name == 'nt' else 'totk')
+        exe = dest / ('ringfit.exe' if os.name == 'nt' else 'ringfit')
         flags = subprocess.DETACHED_PROCESS if os.name == 'nt' else 0
         if exe.is_file():
             subprocess.Popen([str(exe)], cwd=str(dest), creationflags=flags, close_fds=True)
@@ -754,7 +754,7 @@ def grab(root, path):
 def selftest(layout, shots=None):
     """Every screen in every language; the window closes itself. Returns 0 when nothing raised."""
     fix_tcl_paths()
-    os.environ[recent.ENV] = os.path.join(tempfile.mkdtemp(prefix='totk-selftest-'), 'setup.json')
+    os.environ[recent.ENV] = os.path.join(tempfile.mkdtemp(prefix='ringfit-selftest-'), 'setup.json')
     root = tk.Tk()
     root.geometry('+60+40')
     app = App(root, 'en', layout)
@@ -772,8 +772,8 @@ def selftest(layout, shots=None):
             app.switch_language()
             tag = lang
             app.vars['dest'].set('Z:/selftest/TotK')
-            app.vars['base'].set('Z:/selftest/totk.xci')
-            app.vars['update'].set('Z:/selftest/totk-1.2.1.nsp')
+            app.vars['base'].set('Z:/selftest/ringfit.xci')
+            app.vars['update'].set('Z:/selftest/ringfit-1.2.1.nsp')
             app.vars['keys'].set('Z:/selftest/prod.keys')
             app.show('form')
             app.start()   # missing files: shows the problems

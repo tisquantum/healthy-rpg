@@ -2,13 +2,13 @@
 // Portions adapted from RenoDX. Copyright (C) 2025-2026 Carlos Lopez Jr. and RenoDX contributors.
 // SPDX-License-Identifier: MIT
 // The game's tonemap pass for HDR output (runtime/vk_hdr.c vk_hdr_shader_swap puts it in place of the translated
-// shader when TOTK_HDR=1). Same inputs as the game's: fp_t_tcb_8 (bloom, clamped to 10000 as the game does) plus
+// shader when RFA_HDR=1). Same inputs as the game's: fp_t_tcb_8 (bloom, clamped to 10000 as the game does) plus
 // fp_t_tcb_A (the scene), weights in c1[0] and the saturation grade in c3[0].
 //
 // The HDR reconstruction follows RenoDX's TotK defaults more closely than the original recomp implementation:
 // - the game's 1 - e^-x tone curve is extended along its tangent above 0.18;
 // - the vanilla SDR tonemap is kept as a donor for hue and purity;
-// - MacLeod-Boynton hue/purity transfer is performed through XYZ/LMS in BT.2020. hdr.z (TOTK_HDR_HUE, 0..1) scales
+// - MacLeod-Boynton hue/purity transfer is performed through XYZ/LMS in BT.2020. hdr.z (RFA_HDR_HUE, 0..1) scales
 //   both: at its default 0.7 the hue moves 70% and the purity 65% of the way to the SDR donor, RenoDX's defaults
 //   ("Hue Shift" and "SDR Blowout"); at 0 bright colours keep the extended curve's saturation. This replaces the
 //   earlier blend towards the SDR result scaled to the HDR luminance, which the same setting drove;

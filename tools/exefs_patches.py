@@ -18,7 +18,7 @@ file's name, a pchtxt file's @nsobid line (trailing zeros may be left out). Offs
 offsets count the NSO header (0x100 bytes) before main's image; a pchtxt offset adds its `@flag offset_shift` first.
 A pchtxt patch line applies between @enabled and @disabled; @stop ends the file.
 
---out gets the --patches file followed by one set per file with sites (`mod_<hash>`, switch TOTK_MODPATCH_<HASH>,
+--out gets the --patches file followed by one set per file with sites (`mod_<hash>`, switch RFA_MODPATCH_<HASH>,
 default off, `ordered`: where sets of several files patch one site, the runtime runs the one of the mod highest on the
 Mods tab, recomp/patches.py) and its sites. --status gets one line per file, mods by name, tab separated:
 
@@ -331,7 +331,7 @@ def build(args):
         if file_sites:
             name = f'mod_{key.lower()}'
             label = f'{mod}/{rel}'.encode('ascii', 'replace').decode()
-            sets.append(f'set {name} TOTK_MODPATCH_{key} 0 ordered   # {label}')
+            sets.append(f'set {name} RFA_MODPATCH_{key} 0 ordered   # {label}')
             for a, repl in sorted(file_sites.items()):
                 sites.append(f'site {name} main {a:x} {m.word(a):08x} {" ".join(f"{w:08x}" for w in repl)}')
                 over += [s for s in builtin.get(a, []) if s not in over]
@@ -420,7 +420,7 @@ def recheck(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--exefs', type=Path, required=True)
-    ap.add_argument('--mods', type=Path, help='the mods folder next to totk.exe')
+    ap.add_argument('--mods', type=Path, help='the mods folder next to ringfit.exe')
     ap.add_argument('--patches', type=Path, help='the patch file so far')
     ap.add_argument('--out', type=Path, help='the patch file with the mods\' ExeFS patches added')
     ap.add_argument('--status', type=Path, required=True)

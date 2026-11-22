@@ -214,7 +214,7 @@ void rt_dispatch(Cpu *c) {
     __attribute__((musttail)) return f(c);
 }
 
-// The plugin trace (plugin_init.c, TOTK_PLUGIN_TRACE): the slot of the function start a runs fn from now on. Once per
+// The plugin trace (plugin_init.c, RFA_PLUGIN_TRACE): the slot of the function start a runs fn from now on. Once per
 // traced function, before the game's code runs; the hot path stays as it is. 0 when a is no function start of the
 // table or fn lies out of the reach of a slot's 32-bit offset.
 int rt_dispatch_reroute(uint64_t a, GuestFn fn) {

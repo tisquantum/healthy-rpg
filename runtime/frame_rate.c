@@ -84,7 +84,13 @@ static void frame_limit_live(void);
 void frame_step_init(void) {
     int fps60 = rt_patch_set("fps60"), realtime = rt_patch_set("realtime"), cloth = rt_patch_set("cloth");
     if (realtime < 0) {
-        rt_log("frame rate: no patch table, shipping 30 fps whole-vsync steps");
+        // Ring Fit Adventure has no real-time step yet, so the game runs at the emulated display's rate and steps
+        // one frame per tick: its main loop waits for the vi vsync event with the present interval 1 (the wait is
+        // main+0xf0dcd0; the display configuration's defaults set the interval at main+0x112cd4). Measured, a
+        // 120 Hz display gives exactly 120 fps and the game at twice its speed, so frame_display_hz keeps the
+        // display at 60 until the engine's own clock follows real time.
+        rt_log("frame rate: no real-time step; the game runs at the emulated display's %u Hz and steps one frame a "
+               "tick", gfx_vsync_hz());
         return;
     }
     if (!rt_patch_enabled(realtime) && rt_patch_enabled(cloth)) {
@@ -153,6 +159,28 @@ static void frame_limit_live(void) {
     else if (hz) rt_log("frame rate: limit %d fps", hz);
     else if (gfx_window_refresh_hz() > 0) rt_log("frame rate: limit at the monitor's refresh rate (%.3f Hz now)", gfx_window_refresh_hz());
     else rt_log("frame rate: limit at the monitor's refresh rate (60 until the window measures it)");
+}
+
+// The rate the emulated display ticks at (gfx_present.c vsync_main, asked once when the game binds the vsync
+// event). Ring Fit Adventure waits for that event every frame, so the game cannot pass this rate however high the
+// frame limit is; TotK does not wait for it and ignores this. Raising it only keeps game speed right while the
+// game's clock follows real time, so the limit raises it only with the real-time step, and RFA_DISPLAY_HZ sets it
+// by hand (for a measurement of what a faster display does to a game whose clock still counts frames).
+unsigned frame_display_hz(void) {
+    const char *e = cfg_get("RFA_DISPLAY_HZ");
+    if (e && *e) {
+        char *end;
+        long n = strtol(e, &end, 10);
+        if (!*end && n >= LIMIT_MIN_HZ && n <= LIMIT_MAX_HZ) return (unsigned)n;
+        rt_log("frame rate: RFA_DISPLAY_HZ=%s is not %d..%d; the display ticks at 60 Hz", e, LIMIT_MIN_HZ, LIMIT_MAX_HZ);
+        return 60;
+    }
+    if (!step_word) return 60;   // the game's clock counts frames: a faster display would speed the game up
+    frame_limit_live();
+    double hz = limit_hz ? limit_hz : gfx_window_refresh_hz();
+    if (hz < 60) hz = 60;        // never slower than the console's display
+    if (hz > LIMIT_MAX_HZ) hz = LIMIT_MAX_HZ;
+    return (unsigned)(hz + 0.5);
 }
 
 uint64_t frame_step_cap_ns(void) {

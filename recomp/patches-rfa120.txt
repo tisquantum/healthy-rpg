@@ -1,6 +1,29 @@
 # Code patches for Ring Fit Adventure 1.2.0 (title 01002FF008C24000, update v327680) main, sdk and subsdk0
-# (recomp/patches.py). For now only the spin waits tools/spin_waits.py finds: loops that only another thread can end,
-# whose back-edges go through rt_spin_gate so the polling thread hands its virtual core over (runtime/kernel.c).
+# (recomp/patches.py). The spin waits tools/spin_waits.py finds are loops that only another thread can end, whose
+# back-edges go through rt_spin_gate so the polling thread hands its virtual core over (runtime/kernel.c).
+
+# Output resolution. The display configuration's defaults (main+0x112cd0) set the present interval at +0 and the
+# output size at +0x14 as one 64-bit word {width, height}; the display object's constructor (main+0xf0c980) copies
+# that word to its +0xb4, and the display bring-up (main+0xf0cc44) converts it to the floats at +0x120/+0x124 the
+# renderer sizes its targets from. x8 is free at the site: the interval it carried was stored one instruction
+# earlier. runtime/resolution.c writes the wanted size to page +32 and switches the set on.
+set output RFA_PATCH_OUTPUT 0
+site output main 112cd8 d280f008 @page:x8    # mov x8, #0x780 -> adrp x8, page
+site output main 112cdc f2c08708 f9401108    # movk x8, #0x438, lsl #32 -> ldr x8, [x8, #32]
+
+# The graphics system's own defaults (main+0x1110b0) hold the docked size at +0x60 and the handheld 1280x720 at
+# +0x20, beside the graphics heaps at +0xa0 (8 MiB) and +0xa8 (96 MiB). The store at main+0x1110d8 reads x8, which
+# the movk two instructions earlier completes, so the page's word reaches it in place of 1920x1080. Only the docked
+# size: the port is always docked (runtime/ov_input.c ov_handheld).
+site output main 1110cc d280f008 @page:x8    # mov x8, #0x780 -> adrp x8, page
+site output main 1110d4 f2c08708 f9401108    # movk x8, #0x438, lsl #32 -> ldr x8, [x8, #32]
+
+# The logical screen the renderer composes in, which the display bring-up (main+0xf0cb60) takes as its third
+# argument: a pointer to {width, height} its caller builds on the stack from a getter. The swapchain follows the
+# size above, this one the viewport, the UI layout and the final blit, and the two were the same 1920x1080 on the
+# console. Page +32 holds the pair in that order, so the argument becomes the page itself; x21 is only ever read as
+# that pointer (main+0xf0cc48, main+0xf0cc58, main+0xf0d340) before the function reuses it at main+0xf0d364.
+site output main f0cb80 aa0203f5 @page:x21 910082b5   # mov x21, x2 -> adrp x21, page; add x21, x21, #32
 
 # main: 180 spin waits
 spin main 57640 57648   # 3 instructions; loads

@@ -565,7 +565,42 @@ static void res_grass_range(void) {
            pct);
 }
 
+// Ring Fit Adventure's output size. The game has no separate scene size setting and no HeapDef table to grow, so
+// none of the machinery below applies; it is told apart from TotK by its patch table, which has an output set and no
+// scene set. The set's two halves are not both found yet:
+//  - The swapchain follows. The display configuration's defaults (recomp/patches-rfa120.txt, set output) read the
+//    size from page +32 as one 64-bit word {width, height}; measured, the game then makes its three window textures
+//    that size, so a canvas of any shape reaches the display.
+//  - The frame the game composes does not. The game draws its picture into a 1920x1080 target and its 3D scene into
+//    a 1536x864 one (both from the render-target factory main+0xf8d67c, called through main+0xfcf294), and neither
+//    size comes from the display configuration: with the page set to a distinctive 2000x1000 only the window
+//    textures changed. Those two numbers are in no 1920 or 1080 immediate of main (every movz, movk, add and orr
+//    form was scanned), so the render graph computes them, and the site that decides is still to be found.
+// Until it is, switching the set on only grows the canvas and leaves the picture in its top-left corner, so
+// res_init leaves it to its own RFA_PATCH_OUTPUT switch (default 0) and the game keeps the 1920x1080 frame the
+// present blit scales to the window. The page is written either way, so RFA_PATCH_OUTPUT=1 is all the next step on
+// this needs.
+static int res_init_ringfit(void) {
+    int output = rt_patch_set("output");
+    if (output < 0 || rt_patch_set("scene") >= 0) return 0;
+    decide();
+    uint8_t *page = rt_patch_page();
+    uint64_t out = pack(R.ow, R.oh);
+    memcpy(page + 32, &out, 8);
+    R.sw = R.ow, R.sh = R.oh;   // the scene is the output: the game has no second size
+    if (!rt_patch_enabled(output)) {
+        rt_log("resolution: the game's own 1920x1080, scaled to the window (its render size does not follow "
+               "output_res yet; RFA_PATCH_OUTPUT=1 gives the swapchain %ux%u alone)", R.ow, R.oh);
+        return 1;
+    }
+    R.on = 1;
+    rt_log("resolution: swapchain %ux%u (%.4f:1, 16:9 is %.4f:1); the game still composes its frame at 1920x1080 in "
+           "the corner", R.ow, R.oh, (double)R.ow / R.oh, (double)BASE_W / BASE_H);
+    return 1;
+}
+
 void res_init(void) {
+    if (res_init_ringfit()) return;
     res_shadow_range();
     res_grass_range();
     if (!bigger()) {

@@ -32,7 +32,7 @@
 #define FRAMES 2
 #define MAX_IMAGES 16
 #define VSYNC_NS 1000000000ull
-#define VSYNC_HZ 60
+#define VSYNC_HZ_DEFAULT 60
 
 // ---- queue lock
 // The recorder queues the parts it records and submits them later (vk_rec.c rec_submit): the first lock of a thread
@@ -170,6 +170,19 @@ static VmaAllocation g_th_alloc;
 static uint8_t *g_th_ptr;
 
 // ---- vsync
+// The emulated display's refresh rate. Ring Fit Adventure's main loop waits for the display's vsync event every
+// frame (the display bring-up main+0xf0cb60 takes it from nn::vi::GetDisplayVsyncEvent), so this rate is the rate
+// the game runs at: a 60 Hz source holds it to 60 fps whatever the frame limit says. frame_rate.c raises it to the
+// limit once the game's clock follows real time, which is what keeps a faster display from speeding the game up.
+// Decided at the first tick and fixed for the run: gfx_vsync_time_ns turns a tick number into a time, so a rate
+// that changed would move every tick already handed out.
+static unsigned g_vs_hz;
+
+unsigned gfx_vsync_hz(void) {
+    unsigned hz = __atomic_load_n(&g_vs_hz, __ATOMIC_RELAXED);
+    return hz ? hz : VSYNC_HZ_DEFAULT;
+}
+
 static PlatMutex g_vs_lock = PLAT_MUTEX_INIT;
 static uint64_t g_vs_ev[16];
 static int g_vs_nev;
@@ -182,13 +195,13 @@ static int g_vs_started;
 static void vsync_main(void *arg) {
     (void)arg;
     plat_thread_priority(PLAT_PRIO_HIGHEST);
-    uint64_t n = 0;
+    uint64_t n = 0, hz = gfx_vsync_hz();
     for (;;) {
         uint64_t start = (uint64_t)g_vs_start_ns;
-        uint64_t due = start + (n + 1) * VSYNC_NS / VSYNC_HZ;
+        uint64_t due = start + (n + 1) * VSYNC_NS / hz;
         uint64_t now = kern_now_ns();
         if (now > due + 100000000ull) {                  // the process stalled: restart the schedule, no catch-up burst
-            g_vs_start_ns = (int64_t)(now - (n + 1) * VSYNC_NS / VSYNC_HZ);
+            g_vs_start_ns = (int64_t)(now - (n + 1) * VSYNC_NS / hz);
         } else if (due > now) {
             plat_wait_ns(due - now);
         }
@@ -213,6 +226,8 @@ static void vsync_ensure(void) {
     plat_rmutex_lock(&g_start_lock);
     if (!g_vs_started) {
         g_vs_started = 1;
+        __atomic_store_n(&g_vs_hz, frame_display_hz(), __ATOMIC_RELAXED);
+        if (gfx_vsync_hz() != VSYNC_HZ_DEFAULT) rt_log("gfx: the emulated display ticks at %u Hz", gfx_vsync_hz());
         g_vs_start_ns = (int64_t)kern_now_ns();
         if (!plat_thread_spawn(vsync_main, NULL, "vsync", 0)) rt_fatal("gfx: cannot start the vsync thread");
     }
@@ -240,7 +255,7 @@ void gfx_vsync_bind_counter(volatile int32_t *counter) {
 }
 
 uint64_t gfx_vsync_ticks(void) { return (uint64_t)plat_cas64(&g_ticks, 0, 0); }
-uint64_t gfx_vsync_time_ns(uint64_t tick) { return (uint64_t)g_vs_start_ns + tick * VSYNC_NS / VSYNC_HZ; }
+uint64_t gfx_vsync_time_ns(uint64_t tick) { return (uint64_t)g_vs_start_ns + tick * VSYNC_NS / gfx_vsync_hz(); }
 
 // ---- focus
 int gfx_window_focused(void) { return g_focused; }

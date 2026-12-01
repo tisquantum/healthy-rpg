@@ -1,0 +1,3 @@
+/* The icon of TotK-Setup.exe: runtime/ringfit.ico, the icon of ringfit.exe. tools/make_release.py compiles this file with
+   llvm-windres -I runtime and links it with launcher.c. */
+1 ICON "ringfit.ico"

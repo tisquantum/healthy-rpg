@@ -1,0 +1,293 @@
+# Code patches for Ring Fit Adventure 1.2.0 (title 01002FF008C24000, update v327680) main, sdk and subsdk0
+# (recomp/patches.py). The spin waits tools/spin_waits.py finds are loops that only another thread can end, whose
+# back-edges go through rt_spin_gate so the polling thread hands its virtual core over (runtime/kernel.c).
+
+# Output resolution. The display configuration's defaults (main+0x112cd0) set the present interval at +0 and the
+# output size at +0x14 as one 64-bit word {width, height}; the display object's constructor (main+0xf0c980) copies
+# that word to its +0xb4, and the display bring-up (main+0xf0cc44) converts it to the floats at +0x120/+0x124 the
+# renderer sizes its targets from. x8 is free at the site: the interval it carried was stored one instruction
+# earlier. runtime/resolution.c writes the wanted size to page +32 and switches the set on.
+set output RFA_PATCH_OUTPUT 0
+site output main 112cd8 d280f008 @page:x8    # mov x8, #0x780 -> adrp x8, page
+site output main 112cdc f2c08708 f9401108    # movk x8, #0x438, lsl #32 -> ldr x8, [x8, #32]
+
+# The graphics system's own defaults (main+0x1110b0) hold the docked size at +0x60 and the handheld 1280x720 at
+# +0x20, beside the graphics heaps at +0xa0 (8 MiB) and +0xa8 (96 MiB). The store at main+0x1110d8 reads x8, which
+# the movk two instructions earlier completes, so the page's word reaches it in place of 1920x1080. Only the docked
+# size: the port is always docked (runtime/ov_input.c ov_handheld).
+site output main 1110cc d280f008 @page:x8    # mov x8, #0x780 -> adrp x8, page
+site output main 1110d4 f2c08708 f9401108    # movk x8, #0x438, lsl #32 -> ldr x8, [x8, #32]
+
+# The two graphics heaps beside it, 8 MiB at +0xa0 and 96 MiB at +0xa8, stored as a pair by the stp at main+0x1110c0:
+# the memory pools the game places its render targets in (flags 0x189 and its virtual twin 0x2a1, compressible),
+# sized for 1920x1080. A larger output's targets do not fit, and the game crashes on the null texture of a failed
+# placement as the first scene after the setup loads (main+0xfce85c). Both registers come from page +160 instead,
+# which runtime/resolution.c res_init_ringfit grows with the output's area.
+site output main 1110b8 320903e8 @page:x9    # mov w8, #0x800000 -> adrp x9, page
+site output main 1110bc 320707e9 a94a2528    # mov w9, #0x6000000 -> ldp x8, x9, [x9, #160]
+
+# The parents of those: the category heaps whose sizes main+0x10f650 writes at start, cSys 290 MiB and cGfx 220 MiB
+# first (then cRes, cSnd, ...). cSys holds the swapchain's three images, 25 MiB at 1920x1080 and 73 MiB at 3840x1600,
+# where it runs out at the title screen (a null buffer main+0x11a6c00 clears); cGfx holds the render-target heaps
+# above. Both sizes come from page +176 instead, grown by runtime/resolution.c res_init_ringfit. x8 keeps cSys for the
+# add at main+0x10f66c, which derives the next category from it as before.
+site output main 10f658 52a24408 @page:x8    # mov w8, #0x12200000 -> adrp x8, page
+site output main 10f65c 52a1b809 a94b2508    # mov w9, #0xdc00000 -> ldp x8, x9, [x8, #176]
+
+# The logical screen the renderer composes in, which the display bring-up (main+0xf0cb60) takes as its third
+# argument: a pointer to {width, height} its caller builds on the stack from a getter. The swapchain follows the
+# size above, this one the viewport, the UI layout and the final blit, and the two were the same 1920x1080 on the
+# console. Page +32 holds the pair in that order, so the argument becomes the page itself; x21 is only ever read as
+# that pointer (main+0xf0cc48, main+0xf0cc58, main+0xf0d340) before the function reuses it at main+0xf0d364.
+site output main f0cb80 aa0203f5 @page:x21 910082b5   # mov x21, x2 -> adrp x21, page; add x21, x21, #32
+
+# The frame's crop. Each frame the game's resolution update (main+0x168d20) takes the docked height, 1080, makes the
+# width 16/9 of it and hands the pair to the window's crop (nvnWindowSetCrop through main+0xf16290 and main+0xf154b0)
+# and to the display (main+0x111b210). The final copy into the window's image clips its viewport to that crop
+# (main+0xf95228), so a wider image kept 16:9 in its top-left corner and the present showed it with bars. The pair
+# comes from the floats at page +192 instead (s9 the width, s8 the height); x10 is first written at main+0x168e94.
+site output main 168dc0 1e230308 @page:x10    # ucvtf s8, w24 -> adrp x10, page
+site output main 168dc4 1e261000 2d582149     # fmov s0, #16.0 -> ldp s9, s8, [x10, #192]
+site output main 168dc8 1e200900 d503201f     # fmul s0, s8, s0 -> nop
+site output main 168dcc 1e245001 d503201f     # fmov s1, #9.0 -> nop
+site output main 168dd0 1e211809 d503201f     # fdiv s9, s0, s1 -> nop
+
+# The size the game composes its frame in, which the two above do not reach. agl's render-display setup
+# (main+0xfed2e0) takes a pointer to {width, height} as its fourth argument and converts the pair to the floats the
+# render-size setter (main+0xfed600) stores at the display's +0x6b8 and +0x6bc and turns into the viewport rect at
+# [+0x6e0]+0x10..+0x1c. Every render target of the frame is sized from those floats: the picture
+# (agl::RenderDisplay(color), main+0xfed9b8 through the factory main+0xf8d67c) and the 3D scene with it. x22 holds
+# the argument and is read only here before main+0xfed4d0 gives it another value, so the load takes the page's pair
+# instead. Page +32 holds {width, height} as two 32-bit ints, which the scvtf pair after the site converts.
+site output main fed460 2d4006c0 @page:x22 2d4406c0   # ldp s0, s1, [x22] -> adrp x22, page; ldp s0, s1, [x22, #32]
+
+# Entry hooks for RFA_RES_PROBE=1 (runtime/resolution.c res_fn_hit), which logs these as the game runs so the path
+# that really sizes the frame shows itself: the render-display configuration (main+0xff0640), the one that converts
+# the size and passes it on (main+0xfed2e0), the setter that stores it (main+0xfed600) and the creator that reads it
+# back to make the targets (main+0xfed840). A hook line puts FN_ENTER in these functions only, so every other
+# function loses the test (recomp/patches.py).
+hook main ff0640 fed2e0 fed600 fed840
+
+# The matrix builds of sead's perspective (main+0xf39b40, vtable slot +0x58 of main+0x21ffff8) and orthographic
+# (main+0xf39f70) projections. The game sets its cameras' aspect to a constant 16:9 (main+0xc2cf88, main+0xc21aa4)
+# and its layouts' projection to 1280x720, so a wider output stretches both; runtime/resolution.c res_fn_hit widens
+# exactly-16:9 projections to the output's shape as their matrix is built.
+hook main f39b40 f39f70
+
+# The game's Ring-Con bring-up (main+0x10d350), which asks nn::hidbus for the bus handle only when the controller it
+# found reports kind 2 at its +0x17d (the Joy-Con pair among the five kinds main+0xf4ff50 assigns). Hooked so
+# RFA_RES_PROBE=1 says whether the game reaches it at all: it never reached hidbus in any run, and this separates a
+# game that asks and is refused from one that never asks.
+hook main fca50 f3c0d0 11a6510 1266190 eff2c0 f510d0 f7830 101dd0 104390 104740 109b30 14f5440 fc380 fd580 fc710 f9520 f95c0 f9600 f9610 f9670 f96a0 f9790 f9850 f99c0 f9ae0 f9cc0 f9e20 fa080 fa160 fa290 fa5e0 fa790 fab80 fac00 faec0 faf00 faf60 faf90 10cd10 8ea3f0 9ba580 983880 983f90 84a330 1587540 15879b0 10d4e0 10d7e0 84ea90 10d350 10d1c0 10bbf0 10c930 f4ff50 10cb20 fc1d0 10e690 10e780 10ebe0 fa6c0 c69df0 c6a270 c6a700 c6a790 fb680 fb060 45f890 9b31b0 45e7b0 817020 817170 8ea3e0 4183b0 418b20 41d5c0 617670 7ff0e0
+
+# The display's bring-up (main+0xf0cb60), which turns the output size it holds as two 32-bit ints at +0xb4 into the
+# floats at +0x120/+0x124 (main+0xf0cc44) that the present blit sizes itself from. runtime/resolution.c res_fn_hit
+# puts the wanted size in that pair at the entry, before the conversion reads it: the `site output main 112cd8`
+# pair above only reaches the configuration's defaults, and the game does not take them for this field.
+hook main f0cb60
+
+# main: 180 spin waits
+spin main 57640 57648   # 3 instructions; loads
+spin main 57650 57654   # 2 instructions; loads
+spin main 5767c 57684   # 3 instructions; loads
+spin main 576a0 576a8   # 3 instructions; loads
+spin main 576b0 576b4   # 2 instructions; loads
+spin main 57724 5772c   # 3 instructions; loads
+spin main 57740 57748   # 3 instructions; loads
+spin main 57750 57754   # 2 instructions; loads
+spin main 577e4 577ec   # 3 instructions; loads
+spin main 58188 58190   # 3 instructions; loads
+spin main 58198 5819c   # 2 instructions; loads
+spin main 58338 58340   # 3 instructions; loads
+spin main 583a0 583a8   # 3 instructions; loads
+spin main 583b0 583b4   # 2 instructions; loads
+spin main 58414 5841c   # 3 instructions; loads
+spin main 6e1c4 6e1cc   # 3 instructions; loads
+spin main 6e1d4 6e1d8   # 2 instructions; loads
+spin main 6e1fc 6e204   # 3 instructions; loads
+spin main 6e418 6e420   # 3 instructions; loads
+spin main 6e428 6e42c   # 2 instructions; loads
+spin main 6e450 6e458   # 3 instructions; loads
+spin main 6e494 6e49c   # 3 instructions; loads
+spin main 6e4a4 6e4a8   # 2 instructions; loads
+spin main 6e4cc 6e4d4   # 3 instructions; loads
+spin main 6e524 6e52c   # 3 instructions; loads
+spin main 6e534 6e538   # 2 instructions; loads
+spin main 6e588 6e590   # 3 instructions; loads
+spin main 1655c4 16561c   # 3 instructions; loads
+spin main 1d69ec 1d69f4   # 3 instructions; loads
+spin main 1d69f8 1d69fc   # 2 instructions; loads
+spin main 1d6e68 1d6e70   # 3 instructions; loads
+spin main 28a9c4 28a9cc   # 3 instructions; loads
+spin main 28a9d4 28a9d8   # 2 instructions; loads
+spin main 28aa18 28aa20   # 3 instructions; loads
+spin main 459858 4598ac   # 9 instructions; loads
+spin main 45993c 459990   # 9 instructions; loads
+spin main 4eae84 4eae8c   # 3 instructions; loads
+spin main 4eae94 4eae98   # 2 instructions; loads
+spin main 4eafb8 4eafc0   # 3 instructions; loads
+spin main 4eafd4 4eafdc   # 3 instructions; loads
+spin main 4eafe4 4eafe8   # 2 instructions; loads
+spin main 4eb084 4eb08c   # 3 instructions; loads
+spin main 5fe774 5fe77c   # 3 instructions; loads
+spin main 5fe784 5fe788   # 2 instructions; loads
+spin main 5fe7e4 5fe7ec   # 3 instructions; loads
+spin main 5fe810 5fe818   # 3 instructions; loads
+spin main 5fe820 5fe824   # 2 instructions; loads
+spin main 5fe8b0 5fe8b8   # 3 instructions; loads
+spin main 85ea2c 85ea34   # 3 instructions; loads
+spin main 85ea3c 85ea40   # 2 instructions; loads
+spin main 85ea80 85ea88   # 3 instructions; loads
+spin main 85ebb4 85ebbc   # 3 instructions; loads
+spin main 85ebc4 85ebc8   # 2 instructions; loads
+spin main 85ec48 85ec50   # 3 instructions; loads
+spin main 8bede4 8bedec   # 3 instructions; loads
+spin main 8bedf4 8bedf8   # 2 instructions; loads
+spin main 8bf0dc 8bf0e4   # 3 instructions; loads
+spin main 8bf4ec 8bf4f4   # 3 instructions; loads
+spin main 8bf4fc 8bf500   # 2 instructions; loads
+spin main 8bf5c4 8bf5cc   # 3 instructions; loads
+spin main 8bfc58 8bfc60   # 3 instructions; loads
+spin main 8bfc68 8bfc6c   # 2 instructions; loads
+spin main 8bff04 8bff0c   # 3 instructions; loads
+spin main 908374 90837c   # 3 instructions; loads
+spin main 908384 908388   # 2 instructions; loads
+spin main 908748 908750   # 3 instructions; loads
+spin main 90915c 909164   # 3 instructions; loads
+spin main 90916c 909170   # 2 instructions; loads
+spin main 909240 909248   # 3 instructions; loads
+spin main 941970 941978   # 3 instructions; loads
+spin main 941980 941984   # 2 instructions; loads
+spin main 941a48 941a50   # 3 instructions; loads
+spin main 941a64 941a6c   # 3 instructions; loads
+spin main 941a74 941a78   # 2 instructions; loads
+spin main 941aa8 941ab0   # 3 instructions; loads
+spin main 943040 943048   # 3 instructions; loads
+spin main 943050 943054   # 2 instructions; loads
+spin main 94334c 943354   # 3 instructions; loads
+spin main 944378 944380   # 3 instructions; loads
+spin main 944388 94438c   # 2 instructions; loads
+spin main 9444f8 944500   # 3 instructions; loads
+spin main 944bb8 944bc0   # 3 instructions; loads
+spin main 944bc8 944bcc   # 2 instructions; loads
+spin main 944dfc 944e04   # 3 instructions; loads
+spin main 951bb8 951bc0   # 3 instructions; loads
+spin main 951bc8 951bcc   # 2 instructions; loads
+spin main 951c90 951c98   # 3 instructions; loads
+spin main 95203c 952044   # 3 instructions; loads
+spin main 95204c 952050   # 2 instructions; loads
+spin main 952338 952340   # 3 instructions; loads
+spin main 987130 987138   # 3 instructions; loads
+spin main 987140 987144   # 2 instructions; loads
+spin main 98743c 987444   # 3 instructions; loads
+spin main 987460 987468   # 3 instructions; loads
+spin main 987470 987474   # 2 instructions; loads
+spin main 987764 98776c   # 3 instructions; loads
+spin main 987f64 987f6c   # 3 instructions; loads
+spin main 987f74 987f78   # 2 instructions; loads
+spin main 98803c 988044   # 3 instructions; loads
+spin main 9b5748 9b5750   # 3 instructions; loads
+spin main 9b5758 9b575c   # 2 instructions; loads
+spin main 9b5a40 9b5a48   # 3 instructions; loads
+spin main 9b5bd0 9b5bd8   # 3 instructions; loads
+spin main 9b5be0 9b5be4   # 2 instructions; loads
+spin main 9b5ec8 9b5ed0   # 3 instructions; loads
+spin main 9b5f70 9b5f78   # 3 instructions; loads
+spin main 9b5f80 9b5f84   # 2 instructions; loads
+spin main 9b6268 9b6270   # 3 instructions; loads
+spin main 9b6780 9b6788   # 3 instructions; loads
+spin main 9b6790 9b6794   # 2 instructions; loads
+spin main 9b6858 9b6860   # 3 instructions; loads
+spin main 9fa560 9fa568   # 3 instructions; loads
+spin main 9fa574 9fa578   # 2 instructions; loads
+spin main 9fa870 9fa878   # 3 instructions; loads
+spin main 9faadc 9faae4   # 3 instructions; loads
+spin main 9faaec 9faaf0   # 2 instructions; loads
+spin main 9fabb4 9fabbc   # 3 instructions; loads
+spin main a25970 a25978   # 3 instructions; loads
+spin main a25984 a25988   # 2 instructions; loads
+spin main a25c80 a25c88   # 3 instructions; loads
+spin main a25f1c a25f24   # 3 instructions; loads
+spin main a25f2c a25f30   # 2 instructions; loads
+spin main a25ff4 a25ffc   # 3 instructions; loads
+spin main a810b8 a810c0   # 3 instructions; loads
+spin main a810c8 a810cc   # 2 instructions; loads
+spin main a81190 a81198   # 3 instructions; loads
+spin main af9280 af9288   # 3 instructions; loads
+spin main af9290 af9294   # 2 instructions; loads
+spin main af9354 af935c   # 3 instructions; loads
+spin main afaa14 afaa1c   # 3 instructions; loads
+spin main afaa24 afaa28   # 2 instructions; loads
+spin main afad08 afad10   # 3 instructions; loads
+spin main afae7c afae84   # 3 instructions; loads
+spin main afae8c afae90   # 2 instructions; loads
+spin main afb170 afb178   # 3 instructions; loads
+spin main afb4c4 afb4cc   # 3 instructions; loads
+spin main afb4d4 afb4d8   # 2 instructions; loads
+spin main afb7fc afb804   # 3 instructions; loads
+spin main b632a8 b632b0   # 3 instructions; loads
+spin main b632b8 b632bc   # 2 instructions; loads
+spin main b635a4 b635ac   # 3 instructions; loads
+spin main b63650 b63658   # 3 instructions; loads
+spin main b63664 b63668   # 2 instructions; loads
+spin main b63964 b6396c   # 3 instructions; loads
+spin main b63ec4 b63ecc   # 3 instructions; loads
+spin main b63ed4 b63ed8   # 2 instructions; loads
+spin main b63f9c b63fa4   # 3 instructions; loads
+spin main ce2c40 ce2cec   # 5 instructions; loads
+spin main e354e4 e354f0   # 4 instructions; loads
+spin main f3fe0c f3fe14   # 3 instructions; loads
+spin main f3fe1c f3fe20   # 2 instructions; loads
+spin main f3fe74 f3fe7c   # 3 instructions; loads
+spin main f404a8 f404b0   # 3 instructions; loads
+spin main f404b8 f404bc   # 2 instructions; loads
+spin main f404f4 f404fc   # 3 instructions; loads
+spin main f414b4 f414bc   # 3 instructions; loads
+spin main f414c4 f414c8   # 2 instructions; loads
+spin main f414e0 f414e8   # 3 instructions; loads
+spin main f41524 f4152c   # 3 instructions; loads
+spin main f41534 f41538   # 2 instructions; loads
+spin main f415c8 f415d0   # 3 instructions; loads
+spin main f41674 f4167c   # 3 instructions; loads
+spin main f41684 f41688   # 2 instructions; loads
+spin main f416dc f416e4   # 3 instructions; loads
+spin main f417d0 f417d8   # 3 instructions; loads
+spin main f417dc f417e0   # 2 instructions; loads
+spin main f41834 f4183c   # 3 instructions; loads
+spin main f41914 f4191c   # 3 instructions; loads
+spin main f41920 f41924   # 2 instructions; loads
+spin main f41978 f41980   # 3 instructions; loads
+spin main f4de84 f4de90   # 4 instructions; loads
+spin main f940bc f940d8   # 8 instructions; loads
+spin main 1054bb4 1054bd0   # 8 instructions; loads
+spin main 109b4e8 109b6a4   # 8 instructions; stc
+spin main 10da26c 10da2d0   # 8 instructions; loads
+spin main 10da30c 10da370   # 8 instructions; loads
+spin main 10da3a8 10da3d0   # 3 instructions; loads
+spin main 10e7e34 10e7e64   # 13 instructions; loads
+spin main 127cc00 127cc24   # 6 instructions; loads
+spin main 12e7b4c 12e7b9c   # 13 instructions; loads
+# subsdk0: 12 spin waits
+spin subsdk0 1710 172c   # 8 instructions; loads
+spin subsdk0 26ae4 26b70   # 6 instructions; loads
+spin subsdk0 bc9b0 bca84   # 12 instructions; loads
+spin subsdk0 bcaac bcb38   # 8 instructions; loads
+spin subsdk0 bcb50 bcb9c   # 6 instructions; loads
+spin subsdk0 bcc50 bcd24   # 12 instructions; loads
+spin subsdk0 bcd4c bcdd8   # 8 instructions; loads
+spin subsdk0 bcdf0 bce3c   # 6 instructions; loads
+spin subsdk0 1ae77c 1ae78c   # 5 instructions; loads
+spin subsdk0 1bf6e8 1bf714   # 4 instructions; loads
+spin subsdk0 1c1004 1c1048   # 6 instructions; loads
+spin subsdk0 1c4318 1c43dc   # 9 instructions; loads
+# sdk: 10 spin waits
+spin sdk 1dcc8 1dec8   # 15 instructions; loads
+spin sdk 100990 1009ec   # 5 instructions; loads
+spin sdk 193d70 193df4   # 19 instructions; loads
+spin sdk 193e50 193ed4   # 19 instructions; loads
+spin sdk 194018 1940f0   # 20 instructions; loads
+spin sdk 2d0414 2d0434   # 9 instructions; loads
+spin sdk 33d884 33d8b4   # 13 instructions; loads
+spin sdk 36fbe8 36fdb8 36fdc0 36fdd0   # 51 instructions; loads
+spin sdk 37009c 3701d0 3701e0   # 33 instructions; loads
+spin sdk 3701e8 370244 370254   # 28 instructions; loads

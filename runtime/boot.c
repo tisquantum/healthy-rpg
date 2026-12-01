@@ -18,6 +18,7 @@
 #include "cheats.h"
 #include "fs.h"
 #include "gfx.h"
+#include "joycon.h"
 #include "mods.h"
 #include "nvn_api.h"
 #include "platform/platform.h"
@@ -386,6 +387,8 @@ void rt_boot(void) {
     frame_step_init();
     gameplay_tweaks_init();
     res_init();
+    ringcon_init();
+    joycon_init();
     cheats_init();   // after the patch sets: a cheat's set follows its setting
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);

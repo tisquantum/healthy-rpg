@@ -317,6 +317,9 @@ NVN_API(nvnMemoryPoolInitialize) {
     o->mem = o->game_mem = s->mem;
     o->size = s->size;
     int ok = pool_place(o);
+    if (o->size >= (4u << 20) && rt_knob("RES_PROBE", "0"))   // probe: the game's large pools and who made them
+        rt_log("res probe: pool %#llx bytes (%.1f MiB) flags %#x at %p, lr %#llx", (unsigned long long)o->size,
+               o->size / 1048576.0, o->flags, (void *)o->mem, (unsigned long long)c->x[30]);
     if (ok && !o->mem) {
         rt_log("nvn: MemoryPoolInitialize: pool without storage, flags %#x size %#llx", o->flags,
                (unsigned long long)o->size);

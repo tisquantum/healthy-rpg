@@ -1,14 +1,14 @@
 // Offline answers for the online and accessory services an SDK 9.3 game (Ring Fit Adventure) calls and TotK never did:
-// nn::nifm, friends, bcat, notification, ldn, socket, nsd, ssl, the account's network service account, err, irsensor
-// and hidbus. Nothing here talks to a Horizon service. The console reports no network, no Nintendo Account link, no
-// IR camera and no device on the Joy-Con rail; the game takes its own offline paths from there.
+// nn::nifm, friends, bcat, notification, ldn, socket, nsd, ssl, the account's network service account and err.
+// Nothing here talks to a Horizon service. The console reports no network and no Nintendo Account link; the game takes
+// its own offline paths from there. The Joy-Con rail is ov_ringcon.c's, the IR camera ov_irsensor.c's.
 //
 // Stub rule, as in ov_system.c: initialisation succeeds, queries report "absent", requests that would need the
 // service fail with that module's result. The descriptions of those results are chosen here, not taken from a
 // console: the game only tells success from failure. Calls not listed reach the IPC layer and stop with a named
 // fatal (sm: service ... is not implemented), which shows the next one to answer.
 //
-// hidbus and irsensor are placeholders until the Ring-Con and heart-rate support replace them.
+// The offline web page (nn::web::OfflineWebSession) opens and closes at once: there is no browser applet to show it.
 #include <string.h>
 
 #include "host.h"
@@ -22,10 +22,7 @@
 #define NSD_R_OFFLINE R(141, 1)
 #define SSL_R_UNAVAILABLE R(123, 1)
 #define ACCOUNT_R_NSA_UNAVAILABLE R(124, 3000)
-#define IRSENSOR_R_UNCONNECTED R(205, 110)
-#define HIDBUS_R_NO_DEVICE R(11, 1)
 
-#define IR_CAMERA_UNCONNECTED 2   // nn::irsensor::IrCameraStatus: Available 0, Unsupported 1, Unconnected 2
 
 static void ov_none(Cpu *c) { (void)c; }
 static void ov_ok(Cpu *c) { ret_x(c, 0); }
@@ -39,8 +36,6 @@ FAIL(ov_socket_unavailable, SOCKET_R_UNAVAILABLE)
 FAIL(ov_nsd_offline, NSD_R_OFFLINE)
 FAIL(ov_ssl_unavailable, SSL_R_UNAVAILABLE)
 FAIL(ov_nsa_unavailable, ACCOUNT_R_NSA_UNAVAILABLE)
-FAIL(ov_ir_unconnected, IRSENSOR_R_UNCONNECTED)
-FAIL(ov_hidbus_no_device, HIDBUS_R_NO_DEVICE)
 
 // ==== nnssl / nnsocket C API: libcurl in main reaches SSL and sockets through it. The SSL library initialises (curl's
 // global setup needs it) and every connection fails at its socket, with the network down.
@@ -83,20 +78,52 @@ static void ov_show_error_variant(Cpu *c) {
     if (v) rt_log("err: the game shows an error (variant words %#x %#x %#x)", v[0], v[1], v[2]);
 }
 
-// ==== nn::irsensor: no IR camera
-// IrCameraStatus GetIrCameraStatus(const IrCameraHandle &)
-static void ov_ir_status(Cpu *c) { ret_x(c, IR_CAMERA_UNCONNECTED); }
+// ==== nn::web::OfflineWebSession: a page that closes as soon as it opens
+// Ring Fit Adventure shows its offline HTML pages (the manual and help) in the browser applet through a session:
+// Initialize(work buffer, size), Start(SystemEventType **exit_event, const ShowOfflineHtmlPageArg &), then it waits
+// for the event and calls WaitForExit for the return value. The SDK's Start creates the applet (nn::applet), which the
+// port does not have, and the game ignores Start's result but waits on the event. Here the event lives at the start
+// of the session's work buffer, is created through the SDK's own CreateSystemEvent (kern_bind_system_event) and is
+// signalled before Start returns; WaitForExit reports the page closed by the player.
+static uint64_t web_buffer;   // the work buffer of the session Initialize was given
 
-// Result CheckFirmwareUpdateNecessity(bool *out, const IrCameraHandle &)
-static void ov_ir_fw_check(Cpu *c) {
-    uint8_t *out = arg_p(c, 0);
-    if (out) *out = 0;
+// void Initialize(void *buffer, size_t size)
+static void ov_web_init(Cpu *c) {
+    web_buffer = arg_x(c, 1);
     ret_x(c, 0);
 }
 
-// ==== nn::hidbus: nothing on the rail
-// bool GetBusHandle(BusHandle *out, const uint32_t &npad_id, BusType): false, no bus to talk to
-static void ov_hidbus_handle(Cpu *c) { ret_x(c, 0); }
+// Result Start(SystemEventType **exit_event, const ShowOfflineHtmlPageArg &arg)
+static void ov_web_start(Cpu *c) {
+    uint64_t *out = arg_p(c, 1);
+    if (!web_buffer) rt_fatal("nn::web::OfflineWebSession::Start without a work buffer (Initialize not seen)");
+    memset((void *)(uintptr_t)web_buffer, 0, 0x40);   // SystemEventType: its state byte at +0x28 says "none yet"
+    kern_bind_system_event(c, web_buffer, 0);
+    kern_signal_system_event(web_buffer);
+    if (out) *out = web_buffer;
+    rt_log("web: an offline page was asked for; the port has no browser, so it closes at once");
+    ret_x(c, 0);
+}
+
+// bool NeedsWaitForExit() const
+static void ov_web_needs_wait(Cpu *c) { ret_x(c, 1); }
+
+// Result WaitForExit(OfflineHtmlPageReturnValue *out): exit reason first (u64), 0 for the player closing the page,
+// then the last URL, empty
+static void ov_web_wait(Cpu *c) {
+    uint8_t *out = arg_p(c, 1);
+    if (out) memset(out, 0, 0x10);
+    ret_x(c, 0);
+}
+
+HOST_OVERRIDE("_ZN2nn3web17OfflineWebSession10InitializeEPvm", ov_web_init);
+HOST_OVERRIDE("_ZN2nn3web17OfflineWebSession5StartEPPNS_2os15SystemEventTypeERKNS0_22ShowOfflineHtmlPageArgE", ov_web_start);
+HOST_OVERRIDE("_ZNK2nn3web17OfflineWebSession16NeedsWaitForExitEv", ov_web_needs_wait);
+HOST_OVERRIDE("_ZN2nn3web17OfflineWebSession11WaitForExitEPNS0_26OfflineHtmlPageReturnValueE", ov_web_wait);
+HOST_OVERRIDE("_ZN2nn3web17OfflineWebSession6AppearEv", ov_ok);
+HOST_OVERRIDE("_ZN2nn3web17OfflineWebSession21TrySendContentMessageEPKcm", ov_false);
+HOST_OVERRIDE("_ZN2nn3web17OfflineWebSession24TryReceiveContentMessageEPmPcm", ov_false);
+HOST_OVERRIDE("_ZN2nn3web17OfflineWebSession8FinalizeEv", ov_none);
 
 HOST_OVERRIDE("_ZN2nn4nifm10InitializeEv", ov_ok);
 HOST_OVERRIDE("_ZN2nn4nifm18IsNetworkAvailableEv", ov_false);
@@ -163,24 +190,4 @@ HOST_OVERRIDE("_ZN2nn2oe31EnterExitRequestHandlingSectionEv", ov_none);
 HOST_OVERRIDE("_ZN2nn2oe31LeaveExitRequestHandlingSectionEv", ov_none);
 HOST_OVERRIDE("_ZN2nn2pl21RequestSharedFontLoadENS0_14SharedFontTypeE", ov_none);
 
-HOST_OVERRIDE("_ZN2nn8irsensor10InitializeERKNS0_14IrCameraHandleE", ov_none);
-HOST_OVERRIDE("_ZN2nn8irsensor8FinalizeERKNS0_14IrCameraHandleE", ov_none);
-HOST_OVERRIDE("_ZN2nn8irsensor17GetIrCameraStatusERKNS0_14IrCameraHandleE", ov_ir_status);
-HOST_OVERRIDE("_ZN2nn8irsensor28CheckFirmwareUpdateNecessityEPbRKNS0_14IrCameraHandleE", ov_ir_fw_check);
-HOST_OVERRIDE("_ZN2nn8irsensor15RunHandAnalysisERKNS0_14IrCameraHandleERKNS0_18HandAnalysisConfigE", ov_ir_unconnected);
-HOST_OVERRIDE("_ZN2nn8irsensor18StopImageProcessorERKNS0_14IrCameraHandleE", ov_ok);
-HOST_OVERRIDE("_ZN2nn8irsensor28GetTeraPluginProcessorStatesEPNS0_24TeraPluginProcessorStateEPiiljiRKNS0_"
-              "14IrCameraHandleE", ov_ir_unconnected);
 
-HOST_OVERRIDE("_ZN2nn6hidbus12GetBusHandleEPNS0_9BusHandleERKjNS0_7BusTypeE", ov_hidbus_handle);
-HOST_OVERRIDE("_ZN2nn6hidbus10InitializeERKNS0_9BusHandleE", ov_hidbus_no_device);
-HOST_OVERRIDE("_ZN2nn6hidbus8FinalizeERKNS0_9BusHandleE", ov_ok);
-HOST_OVERRIDE("_ZN2nn6hidbus20EnableExternalDeviceEbjRKNS0_9BusHandleE", ov_hidbus_no_device);
-HOST_OVERRIDE("_ZN2nn6hidbus14SendAndReceiveEPmPvmRKNS0_9BusHandleEPKvm", ov_hidbus_no_device);
-HOST_OVERRIDE("_ZN2nn6hidbus27EnableJoyPollingReceiveModeERKNS0_9BusHandleEPKvmPvmNS0_14JoyPollingModeE",
-              ov_hidbus_no_device);
-HOST_OVERRIDE("_ZN2nn6hidbus28DisableJoyPollingReceiveModeERKNS0_9BusHandleE", ov_ok);
-HOST_OVERRIDE("_ZN2nn6hidbus25GetJoyPollingReceivedDataEPNS0_22JoyPollingReceivedDataERKNS0_9BusHandleE",
-              ov_hidbus_no_device);
-HOST_OVERRIDE("_ZN2nn6hidbus25GetJoyPollingReceivedDataEPNS0_22JoyPollingReceivedDataEiRKNS0_9BusHandleE",
-              ov_hidbus_no_device);

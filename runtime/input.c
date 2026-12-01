@@ -17,6 +17,7 @@
 #include "input.h"
 #include "input_map.h"
 #include "input_wsys.h"
+#include "joycon.h"
 #include "nvn_api.h"
 #include "ui/menu.h"
 #include "vk.h"
@@ -487,6 +488,14 @@ static void raw_ids(SDL_JoystickID id, uint16_t *v, uint16_t *p) {
     SDL_GetJoystickGUIDInfo(SDL_GetGamepadGUIDForID(id), v, p, NULL, NULL);
 }
 
+// A Joy-Con that joycon.c reads: SDL can still list it through another back end (raw input, DirectInput), and it
+// must not be the gamepad as well.
+static int native_joycon_id(SDL_JoystickID id) {
+    uint16_t v, p;
+    raw_ids(id, &v, &p);
+    return joycon_enabled() && v == 0x057e && (p == 0x2006 || p == 0x2007);
+}
+
 static int steam_hidden_id(SDL_JoystickID id) {
     uint16_t v, p;
     raw_ids(id, &v, &p);
@@ -548,7 +557,7 @@ static void scan_pads(void) {
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
     for (int pass = 0; pass < 2 && !pad; pass++)
         for (int i = 0; ids && i < n && !pad; i++)
-            if (steam_hidden_id(ids[i]) == pass) {
+            if (steam_hidden_id(ids[i]) == pass && !native_joycon_id(ids[i])) {
                 // The controller motion_source holds for its sensors serves as the pad too: one open handle
                 if (motion_extra && SDL_GetGamepadID(motion_extra) == ids[i]) { pad = motion_extra; motion_extra = NULL; }
                 else pad = SDL_OpenGamepad(ids[i]);
@@ -674,6 +683,9 @@ static void start(void) {
     // keep working there. With the setting off the game's main thread waits while unfocused and reads no input, so
     // the hint can stay on for the whole run.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    // The Joy-Cons belong to joycon.c, which sets them up itself (the Ring-Con needs their MCU): SDL's own Joy-Con
+    // driver would send its setup too, and its reports are the same ones joycon.c reads.
+    if (joycon_enabled()) SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_JOY_CONS, "0");
     if (!SDL_Init(SDL_INIT_GAMEPAD)) { state = -1; rt_log("input: SDL gamepad init failed (%s), keyboard only", SDL_GetError()); }
     else state = 1;
     if (state == 1) test_pad_attach();

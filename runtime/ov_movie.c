@@ -782,7 +782,9 @@ static void ov_start(Cpu *c) {
             m->fit = NULL;
             unsigned out[2];
             res_wanted(out);
-            if (strcmp(cfg_value("RFA_MOVIE_ASPECT"), "stretch")) {
+            // A layout widened to the output's shape (resolution.c res_projection) already shows the movie's 16:9
+            // frame in its own shape; fitting the picture inside it as well would squeeze it.
+            if (strcmp(cfg_value("RFA_MOVIE_ASPECT"), "stretch") && !res_layouts_widened()) {
                 m->fit = movie_fit_new(m->w, m->h, out[0], out[1]);
                 if (m->fit)
                     rt_log("movie: %dx%d picture kept in shape on the %ux%u output (%dx%d inside the frame)", m->w,

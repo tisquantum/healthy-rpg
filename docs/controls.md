@@ -298,6 +298,20 @@ With `gameplay_tweaks_enabled = 1` (`RFA_GAMEPLAY_TWEAKS_ENABLED=1`, live; off b
 
 All sub-toggles default to 1 and sensitivities to 1 (range 0.25 to 4.0), so enabling `gameplay_tweaks_enabled` activates the full suite immediately while allowing individual features to be toggled or tuned.
 
+## Joy-Cons and the Ring-Con
+
+Ring Fit Adventure is played with two Joy-Cons: the right one in the Ring-Con, the left one in the leg strap. Paired with the PC over Bluetooth (Windows Settings, Bluetooth, hold the small sync button on the rail until the lights run), each is read directly by `runtime/joycon.c` (`joycon = 1`, the default):
+
+- The right Joy-Con is the Ring-Con's controller (player 1): its buttons and stick, its motion sensors for the ring's tilt and aim, and the real ring's squeeze and pull, read through its rail as on the console. Slide it into the Ring-Con before or after starting the game; the log says `joycon: Ring-Con found on the right Joy-Con's rail`. The ring's resting reading is taken when it is found, so leave it unflexed for that moment.
+- The left Joy-Con is the leg strap's controller: its buttons, stick and motion sensors (jogging, squats, the leg poses).
+- Both play the game's vibration as their own HD rumble, scaled by `rumble_strength` (130, the default, plays it as the game sends it).
+
+The game tells the two apart by their side, so their order of pairing does not matter. The log lists each Joy-Con's firmware and calibration as it is set up. A Joy-Con only works with one program at a time: close BetterJoy, and keep Steam Input off for the Joy-Cons. The charging grip over USB is not read; Bluetooth only.
+
+Whatever is missing is emulated from the gamepad and the keyboard as before: without a right Joy-Con the ring is squeezed with ZR and pulled with ZL and tilted with the right stick, and without a left Joy-Con the leg strap jogs with the left stick pushed forward or L held and squats with the left stick click. A right Joy-Con with nothing on its rail is a controller without a ring, and the game asks for the Ring-Con. `joycon = 0` gives the Joy-Cons back to SDL as ordinary gamepads. `ringcon_invert = 1` swaps squeeze and pull if a ring reads the wrong way round, and `joycon_log = 1` logs the raw values every few seconds.
+
+The heart-rate sensor (the right Joy-Con's IR camera) is not read yet: the game is told there is no IR camera and skips the measurement.
+
 ## Nintendo Switch 2 controllers
 
 Windows does not present the Switch 2 Pro Controller as a gamepad SDL can open (the log says `input: no gamepad`), so it needs a bridge program that wakes it and creates a virtual gamepad. The DS4Windows fork by hbashton ([github.com/hbashton/DS4Windows](https://github.com/hbashton/DS4Windows), tested with release VIIPERRC4.5.1, a pre-release) with the output set to an emulated DualSense gives buttons, rumble, gyro and accelerometer, and reads the sticks through the controller's calibration (they rest at 0 to 2%). The game reads its virtual DualSense directly; the log then shows `input: gamepad "DualSense Wireless Controller" (rumble, gyro and accelerometer, ...)` and `input: motion sensors on`. Its release notes also list Joy-Con 2 support, which is untested here.

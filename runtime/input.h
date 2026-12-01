@@ -185,6 +185,9 @@ MotionFusion *motion_global(void);   // the gamepad's, fed by input_win.c
 void motion_feed(MotionFusion *m, const double acc_g[3], const double gyro_rad_s[3], uint64_t now_ns);
 int motion_read(MotionFusion *m, MotionState *out, int max, uint64_t now_ns);   // newest first; 0 = none in 200 ms
 void motion_restart(MotionFusion *m);   // angle and direction start over at the next sample
+// The drift tracker learns this instance's gyro bias at rest whatever gyro_auto_bias says (joycon.c: the console
+// corrects a Joy-Con's zero drift itself, and Ring Fit Adventure aims with the ring's yaw).
+void motion_auto_bias(MotionFusion *m);
 // Start a bias measurement at now_ns: samples while the controller rests, then the bias or a rejection (MOTION_CALIB_*).
 // pad is the controller's identity, written to ringfit.ini with the bias.
 void motion_calibrate_start(MotionFusion *m, const char *pad, uint64_t now_ns);

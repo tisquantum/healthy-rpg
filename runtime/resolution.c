@@ -40,6 +40,7 @@
 
 #include "cfg.h"
 #include "host.h"
+#include "layout.h"
 #include "mods.h"
 #include "ov.h"
 #include "platform/platform.h"
@@ -511,12 +512,12 @@ void res_heapdef_served(void) { R.heapdef_ok = 1; }
 static void shadow_init(uint8_t *page) {
     if (!R.shadow) {
         rt_log("resolution: sun shadow map sized by the game (RFA_SHADOW_RES=game)");
-        return;
+            return;
     }
     int set = rt_patch_set("shadow");
     if (set < 0) {
         rt_log("resolution: the generated C has no shadow patch set: the game sizes its shadow map");
-        return;
+            return;
     }
     int32_t n = (int32_t)R.shadow;
     memcpy(page + 92, &n, 4);
@@ -526,6 +527,9 @@ static void shadow_init(uint8_t *page) {
 
 // ---- start: the patch page and the sets
 static uint64_t pack(unsigned w, unsigned h) { return (uint64_t)h << 32 | w; }
+
+static int res_probe;   // RFA_RES_PROBE: log the hooked render-display functions as they run (res_fn_hit)
+static int agl_display;   // Ring Fit: res_fn_hit sizes agl's render display, for as long as the game runs
 
 // RFA_SHADOW_RANGE (percent, 50 to 400; 100 = the game's): the sun's shadow cascades end at 20, 40, 80 and 160 m by
 // the depth shadow parameters' defaults; in the field the shadow controller computes the boundaries from the camera
@@ -537,7 +541,7 @@ static void res_shadow_range(void) {
     if (pct == 100) return;
     if (set < 0) {
         rt_log("resolution: the generated C has no cascade patch set; shadow_range stays 100");
-        return;
+            return;
     }
     float k = (float)(pct < 50 ? 50 : pct > 400 ? 400 : pct) / 100.0f, d[4] = {20 * k, 40 * k, 80 * k, 160 * k};
     memcpy((uint8_t *)rt_patch_page() + 64, d, sizeof d);
@@ -552,7 +556,7 @@ static void res_grass_range(void) {
     if (pct == 100) return;
     if (set < 0) {
         rt_log("resolution: this game version has no grass patch set; grass_range stays 100");
-        return;
+            return;
     }
     float k = pct / 100.0f, f[2] = {62.5f * k, 3.90625f * k}, half = 31.25f * k;
     uint32_t t[2] = {(uint32_t)(256 * pct / 100 + 16) / 32 * 32, (uint32_t)(128 * pct / 100 + 16) / 32 * 32};
@@ -583,10 +587,25 @@ static void res_grass_range(void) {
 static int res_init_ringfit(void) {
     int output = rt_patch_set("output");
     if (output < 0 || rt_patch_set("scene") >= 0) return 0;
+    res_probe = rt_knob("RES_PROBE", "0");
+    if (res_probe) g_fnprof = 1;   // the hooked functions of the table report themselves (res_fn_hit)
     decide();
     uint8_t *page = rt_patch_page();
     uint64_t out = pack(R.ow, R.oh);
     memcpy(page + 32, &out, 8);
+    // The render-target heaps (main+0x1110b8 site): 8 and 96 MiB for 1920x1080, grown with the output's area and
+    // rounded up to whole MiB, never below the shipped sizes.
+    double area = fmax(1.0, (double)R.ow * R.oh / ((double)BASE_W * BASE_H));
+    uint64_t heaps[2] = {(uint64_t)ceil(8.0 * area) << 20, (uint64_t)ceil(96.0 * area) << 20};
+    memcpy(page + 160, heaps, sizeof heaps);
+    // Their parent heaps (main+0x10f658 site): cSys 290 MiB with the swapchain's images (25 MiB at 1920x1080, growing
+    // with the area), cGfx 220 MiB with the render-target heaps, each grown by what its contents grow by and 8 MiB.
+    uint64_t categories[2] = {(290ull << 20) + ((uint64_t)ceil(26.0 * (area - 1.0)) << 20),
+                              (220ull << 20) + heaps[0] + heaps[1] - (104ull << 20)};
+    if (area > 1.0) categories[0] += 8ull << 20, categories[1] += 8ull << 20;
+    memcpy(page + 176, categories, sizeof categories);
+    const float crop[2] = {(float)R.ow, (float)R.oh};   // the frame's crop (main+0x168dc0 site)
+    memcpy(page + 192, crop, sizeof crop);
     R.sw = R.ow, R.sh = R.oh;   // the scene is the output: the game has no second size
     if (!rt_patch_enabled(output)) {
         rt_log("resolution: the game's own 1920x1080, scaled to the window (its render size does not follow "
@@ -594,8 +613,18 @@ static int res_init_ringfit(void) {
         return 1;
     }
     R.on = 1;
-    rt_log("resolution: swapchain %ux%u (%.4f:1, 16:9 is %.4f:1); the game still composes its frame at 1920x1080 in "
-           "the corner", R.ow, R.oh, (double)R.ow / R.oh, (double)BASE_W / BASE_H);
+    agl_display = 1;
+    g_fnprof = 1;   // the render display reports itself, and res_fn_hit sizes it there
+    rt_log("resolution: %ux%u (%.4f:1, 16:9 is %.4f:1); render-target heaps %llu and %llu MiB in cGfx %llu MiB, "
+           "cSys %llu MiB", R.ow, R.oh, (double)R.ow / R.oh, (double)BASE_W / BASE_H,
+           (unsigned long long)(heaps[0] >> 20), (unsigned long long)(heaps[1] >> 20),
+           (unsigned long long)(categories[1] >> 20), (unsigned long long)(categories[0] >> 20));
+    if (res_probe) {
+        // What the patched sites will actually read: the page as the guest sees it, and the switch they test.
+        const uint32_t *p32 = (const uint32_t *)(page + 32);
+        rt_log("res probe: patch page %p +32 holds %ux%u, the set is %s", (void *)page, p32[0], p32[1],
+               rt_patch_enabled(output) ? "on" : "off");
+    }
     return 1;
 }
 
@@ -606,17 +635,17 @@ void res_init(void) {
     if (!bigger()) {
         rt_log("resolution: the game's own (output 1920x1080, scene 1600x900)");
         shadow_init(rt_patch_page());
-        return;
+            return;
     }
     int output = rt_patch_set("output"), scene = rt_patch_set("scene");
     if (output < 0 || scene < 0) {
         rt_log("resolution: the generated C has no output and scene patch sets; the game keeps its own resolution");
-        return;
+            return;
     }
     fs_init();   // romfs.c serves the grown HeapDef from here on (res_heapdef_served)
     if (res_heap_extra_kib() && !R.heapdef_ok) {   // sizes at or below the shipped ones fit the shipped heaps
         rt_log("resolution: no grown HeapDef table; the game keeps its own resolution");
-        return;
+            return;
     }
     uint8_t *page = rt_patch_page();
     double k = scene_scale();
@@ -693,7 +722,7 @@ void res_fov_live(void) {
     shown = pct;
     if (set < 0) {
         rt_log("resolution: this game version has no field-of-view patch; RFA_FOV=%d does nothing", pct);
-        return;
+            return;
     }
     float k = pct / 100.0f;
     memcpy((uint8_t *)rt_patch_page() + 60, &k, sizeof k);   // before the switch: a site that sees it on reads k
@@ -725,7 +754,7 @@ void res_dynres_live(void) {
     shown = state;
     if (set < 0) {
         if (!dyn) rt_log("resolution: this game version has no fixed-resolution patch; the game keeps its dynamic resolution");
-        return;
+            return;
     }
     rt_patch_switch(set, !dyn);
     rt_log("resolution: dynamic resolution %s",
@@ -754,7 +783,405 @@ void res_asked(unsigned out[2]) {
 static uint64_t renderer;          // x0 of the game's own call of SET_RENDER_SIZE
 static volatile int size_pending;  // the page holds a size the game has not set yet
 
-void res_fn_hit(uint64_t addr, uint64_t x0) {
+// The size agl composes the frame in. Its setter (main+0xfed600) takes a pointer to a pair of floats in x1,
+// stores them at the display's +0x6b8 and builds the viewport rect from them, and the creator (main+0xfed840)
+// reads that field back to make the colour and depth targets. Replacing the pair at the setter's entry is what
+// gives the game the whole window: the viewport, the targets and the camera all follow from this one pair, the
+// camera because main+0xfedef4 takes its aspect by dividing this width by this height. The patch table's site on
+// the caller (main+0xfed460) feeds the same pointer but is overridden before the setter reads it, so the size goes
+// in here instead, where nothing comes after it.
+// Both sites are needed. Between them something puts the game's own size back at +0x6b8, so the setter alone
+// gives a correct viewport in targets that are still 1920x1080, and the creator alone makes targets the size of
+// the window with the viewport still in its top-left corner. Writing at each gives both. What restores the field
+// in between is still to be found; the same thing overrides the patch table's site on main+0xfed460.
+#define AGL_SET_DISPLAY_SIZE (MOD_MAIN_BASE + 0xfed600ull)      // (this, const float size[2], ...)
+#define AGL_CREATE_TARGETS (MOD_MAIN_BASE + 0xfed840ull)        // (this, ...), reading the size back from +0x6b8
+#define AGL_DISPLAY_SIZE 0x6b8
+
+// The display's own output size, two 32-bit ints its bring-up (main+0xf0cb60) converts to the floats the present
+// blit uses. Without this the game composes the whole window correctly and then copies only the top-left
+// 1920x1080 of it to the screen.
+#define DISPLAY_BRING_UP (MOD_MAIN_BASE + 0xf0cb60ull)
+#define DISPLAY_OUTPUT_SIZE 0xb4
+
+// Put the wanted size in a pair of floats, and say so the first time.
+static void res_agl_size(const char *where, float *size) {
+    if (!size || size[0] <= 0 || size[1] <= 0) return;
+    static int said[2];
+    int i = where[0] == 's' ? 0 : 1;
+    if (said[i]++ < 2)
+        rt_log("resolution: %s saw %.0fx%.0f, composing at %ux%u", where, (double)size[0], (double)size[1], R.sw,
+               R.sh);
+    size[0] = (float)R.sw, size[1] = (float)R.sh;
+}
+
+// sead's projections (Ring Fit): the matrix builds of PerspectiveProjection (main+0xf39b40, aspect at +0xb0) and
+// OrthoProjection (main+0xf39f70, top and bottom at +0xa0 and +0xa4, left and right at +0xa8 and +0xac). The game
+// gives its 3D cameras a constant 16:9 aspect (main+0xc2cf88, main+0xc21aa4) and its 2D layouts a 1280x720 ortho, so
+// on a wider output both come out stretched sideways. A projection that is exactly 16:9 when its matrix is built gets
+// the output's shape instead: the 3D view shows more at the sides, and a layout keeps its proportions in the middle
+// 16:9 of the screen. Projections already sized from the output are not 16:9 and stay as they are.
+#define SEAD_PERSPECTIVE_UPDATE (MOD_MAIN_BASE + 0xf39b40ull)
+#define SEAD_ORTHO_UPDATE (MOD_MAIN_BASE + 0xf39f70ull)
+#define SEAD_PERSPECTIVE_ASPECT 0xb0
+#define SEAD_ORTHO_EXTENTS 0xa0
+
+static int res_is_wide(void) { return R.on && R.sh && !res_is_16x9(R.sw, R.sh); }
+int res_layouts_widened(void) { return res_is_wide(); }
+
+static void res_projection(uint64_t addr, uint64_t proj) {
+    const float base = (float)BASE_W / BASE_H, want = (float)R.sw / (float)R.sh;
+    static int said[2];
+    if (addr == SEAD_PERSPECTIVE_UPDATE) {
+        float *aspect = (float *)(uintptr_t)(proj + SEAD_PERSPECTIVE_ASPECT);
+        if (fabsf(*aspect - base) > 1e-3f) return;
+        *aspect = want;
+        if (!said[0]++) rt_log("resolution: a 16:9 camera takes the output's aspect %.4f", want);
+        return;
+    }
+    float *e = (float *)(uintptr_t)(proj + SEAD_ORTHO_EXTENTS);   // top, bottom, left, right
+    float w = e[3] - e[2], h = e[0] - e[1];
+    if (h == 0 || fabsf(fabsf(w / h) - base) > 1e-3f) return;
+    float centre = (e[2] + e[3]) / 2, half = w / 2 * (want / base);
+    e[2] = centre - half, e[3] = centre + half;
+    if (!said[1]++)
+        rt_log("resolution: a 16:9 layout projection (%.0fx%.0f) widened to %.0fx%.0f", (double)fabsf(w),
+               (double)fabsf(h), (double)fabsf(2 * half), (double)fabsf(h));
+}
+
+extern __thread uint64_t res_hit_lr, res_hit_x2, res_hit_x3;
+void res_fn_hit(uint64_t addr, uint64_t x0, uint64_t x1) {
+    if ((addr == SEAD_PERSPECTIVE_UPDATE || addr == SEAD_ORTHO_UPDATE) && x0) {
+        if (res_is_wide()) res_projection(addr, x0);
+        return;
+    }
+    if (R.on && addr == AGL_SET_DISPLAY_SIZE && x1) res_agl_size("setter", (float *)(uintptr_t)x1);
+    if (R.on && addr == AGL_CREATE_TARGETS && x0) res_agl_size("creator", (float *)(uintptr_t)(x0 + AGL_DISPLAY_SIZE));
+    if (R.on && addr == DISPLAY_BRING_UP && x0) {
+        uint32_t *out = (uint32_t *)(uintptr_t)(x0 + DISPLAY_OUTPUT_SIZE);
+        if (out[0] && out[1]) {
+            rt_log("resolution: the screen takes %ux%u (the display held %ux%u)", R.ow, R.oh, out[0], out[1]);
+            out[0] = R.ow, out[1] = R.oh;
+        }
+    }
+    // RFA_RES_PROBE=1 (Ring Fit): the hooked functions of recomp/patches-rfa120.txt, each logged the first few
+    // times with its x0, to see which of the render-display paths the game actually takes.
+    if (res_probe) {
+        static unsigned hits[8];
+        unsigned slot = (unsigned)((addr >> 4) & 7);
+        // The Ring-Con subsystem's functions, each logged the first two times it runs, so the one the game stops
+        // before shows itself. main+0x10d350 is the bring-up that asks nn::hidbus for the rail; main+0xf4ff50
+        // assigns the controller kind its gate tests.
+        static const uint64_t rc[] = {0x101dd0, 0x104390, 0x104740, 0xfc380, 0xfd580, 0xfc710, 0xf9520, 0xf95c0, 0xf9600, 0xf9610, 0xf9670, 0xf96a0, 0xf9790, 0xf9850, 0xf99c0, 0xf9ae0, 0xf9cc0, 0xf9e20, 0xfa080, 0xfa160, 0xfa290, 0xfa5e0, 0xfa790, 0xfab80, 0xfac00, 0xfaec0, 0xfaf00, 0xfaf60, 0xfaf90, 0x10cd10, 0x8ea3f0, 0x10d4e0, 0x10d7e0, 0x10d350, 0x10d1c0, 0x10bbf0, 0x10c930, 0xf4ff50, 0x10cb20, 0xfc1d0, 0x10e690,
+                                      0x10e780, 0x10ebe0, 0xfa6c0, 0xc69df0, 0xc6a270, 0xc6a700, 0xc6a790, 0xfb680,
+                                      0xfb060, 0x45f890, 0x9b31b0, 0x45e7b0, 0x817020, 0x817170, 0x8ea3e0, 0x4183b0,
+                                      0x418b20, 0x41d5c0, 0x617670, 0x7ff0e0};
+        static unsigned rc_hits[sizeof rc / sizeof *rc];
+        if (addr == MOD_MAIN_BASE + 0xfb680ull && x0) {
+            // The controller manager's connection state machine (seven states at +0xa48, a Ring-Con handshake
+            // among them): logged on every change, to show which state the game stays in.
+            static uint32_t last = 0xffffffffu;
+            static unsigned said;
+            uint32_t st = *(const uint32_t *)(uintptr_t)(x0 + 0xa48);
+            if (st != last && said++ < 40) {
+                rt_log("res probe: controller manager state %u -> %u (+0x10 %u)", last, st,
+                       *(const uint32_t *)(uintptr_t)(x0 + 0x10));
+                last = st;
+            }
+            static uint32_t lastf = 0xffffffffu;
+            uint64_t slot = *(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x22823a8ull);
+            uint64_t obj = slot ? *(const uint64_t *)(uintptr_t)slot : 0;
+            uint32_t fl = obj ? *(const uint32_t *)(uintptr_t)(obj + 0x13c) : 0xdeadbeefu;
+            if (fl != lastf) {
+                rt_log("res probe: event flags object %#llx +0x13c = %#x; manager vtable main+%#llx, owner +0x38 of ?",
+                       (unsigned long long)obj, fl, (unsigned long long)(*(const uint64_t *)(uintptr_t)x0 - MOD_MAIN_BASE));
+                lastf = fl;
+            }
+        }
+        if (addr == MOD_MAIN_BASE + 0xfca50ull && x0) {
+            // The Attachment Guide's upright check (leg strap, Ring-Con): counts frames while the y axis of
+            // controller slot 0 (flag +0x60 == 2) or 1 (+0x68 == 2) stands upright (the floats at +0x174, +0x184,
+            // +0x194 of the slot's motion object, dotted with 0, 1, 0, over 0.9), unless the gate main+0x10d040 on
+            // the device at +0x50 (+0x58 for slot 1) holds it: type 4 with +0x174 == 0. Logged twice a second.
+            static uint64_t next;
+            static int burst;
+            uint64_t now = plat_now_ns();
+            if (now >= next || burst) {
+                if (now >= next) next = now + 3000000000ull, burst = 10;
+                burst--;
+                const uint8_t *o = (const uint8_t *)(uintptr_t)x0;
+                uint64_t mgr = *(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x2282258ull);
+                mgr = mgr ? *(const uint64_t *)(uintptr_t)mgr : 0;
+                for (int k = 0; k < 2; k++) {
+                    uint64_t dev = *(const uint64_t *)(o + 0x50 + 8 * k);
+                    uint32_t type = dev ? *(const uint32_t *)(uintptr_t)(dev + 0x10) : 0xffffffffu;
+                    uint32_t f174 = dev ? *(const uint32_t *)(uintptr_t)(dev + 0x174) : 0xffffffffu;
+                    float v[3] = {0, 0, 0};
+                    uint64_t m = 0;
+                    if (mgr) {
+                        uint32_t cnt = *(const uint32_t *)(uintptr_t)(mgr + 0x330);
+                        uint64_t arr = *(const uint64_t *)(uintptr_t)(mgr + 0x338);
+                        if (arr) m = *(const uint64_t *)(uintptr_t)(arr + 8 * ((uint32_t)k < cnt ? k : 0));
+                    }
+                    if (m)
+                        for (int i = 0; i < 3; i++) v[i] = *(const float *)(uintptr_t)(m + 0x174 + 0x10 * i);
+                    rt_log("res probe: upright check slot %d: on %u flag %u count %u/%u, gate device type %u +0x174 %u, "
+                           "y axis %.2f %.2f %.2f (needs the middle over 0.9)", k, o[0x64 + 8 * k],
+                           *(const uint32_t *)(o + 0x60 + 8 * k), *(const uint32_t *)(o + 0x70 + 0xc * k),
+                           *(const uint32_t *)(o + 0x74 + 0xc * k), type, f174, v[0], v[1], v[2]);
+                }
+            }
+        }
+        if (addr == MOD_MAIN_BASE + 0x9ba580ull || addr == MOD_MAIN_BASE + 0x983880ull ||
+            addr == MOD_MAIN_BASE + 0x983f90ull) {
+            static unsigned said;
+            if (addr == MOD_MAIN_BASE + 0x9ba580ull && x0 < 8) {
+                const uint64_t *row = (const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x2387410ull + x0 * 0x28);
+                for (int k = 0; k < 5; k++) {
+                    const char *str = (row[k] > 0x100000000ull && row[k] < 0x7100000000ull) ? (const char *)(uintptr_t)row[k] : "";
+                    rt_log("res probe: message row %u [%d] %#llx", (unsigned)x0, k, (unsigned long long)row[k]);
+                    (void)str;
+                }
+            }
+            if (said++ < 40)
+                rt_log("res probe: main+%#llx (x0 %#llx, x1 %#llx) from main+%#llx",
+                       (unsigned long long)(addr - MOD_MAIN_BASE), (unsigned long long)x0, (unsigned long long)x1,
+                       (unsigned long long)(res_hit_lr - MOD_MAIN_BASE));
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0xf9610ull && x0) {
+            // The Ring-Con setup flow's ConSupWait state: the fields its exit test (main+0xfc710) reads.
+            static unsigned n;
+            if (n++ % 300 == 0) {
+                const uint8_t *t = (const uint8_t *)(uintptr_t)x0;
+                const uint8_t *ring = *(const uint8_t *const *)(t + 0x50);
+                uint64_t g1 = *(const uint64_t *)(uintptr_t)*(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x227d5a8ull);
+                uint64_t g1b = g1 ? *(const uint64_t *)(uintptr_t)(g1 + 0x60c8) : 0;
+                uint64_t g2 = *(const uint64_t *)(uintptr_t)*(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x22823b8ull);
+                rt_log("res probe: ConSupWait a30 %#x a3e %u a3f %u a40 %u | 60 %u 64 %u 68 %u 6c %u | ring +10 %u +17c %u +17d %u"
+                       " | ui %u busy %u",
+                       t[0xa30], t[0xa3e], t[0xa3f], *(const uint32_t *)(t + 0xa40), *(const uint32_t *)(t + 0x60),
+                       t[0x64], *(const uint32_t *)(t + 0x68), t[0x6c], ring ? *(const uint32_t *)(ring + 0x10) : 99,
+                       ring ? *(const uint32_t *)(ring + 0x17c) : 99, ring ? ring[0x17d] : 99,
+                       g1b ? *(const uint8_t *)(uintptr_t)(g1b + 0x1b8) : 99, g2 ? *(const uint8_t *)(uintptr_t)(g2 + 0x1489) : 99);
+                uint64_t sys = *(const uint64_t *)(uintptr_t)*(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x2282258ull);
+                if (sys) {
+                    uint32_t cnt = *(const uint32_t *)(uintptr_t)(sys + 0x330);
+                    const uint64_t *arr = *(const uint64_t *const *)(uintptr_t)(sys + 0x338);
+                    for (uint32_t k = 0; k < cnt && k < 10 && arr; k++) {
+                        uint64_t ctl = arr[k];
+                        uint64_t sub = ctl ? *(const uint64_t *)(uintptr_t)(ctl + 0xc20) : 0;
+                        rt_log("res probe:   controller %u obj %#llx sub %#llx +17c %u +17d %u", k, (unsigned long long)ctl,
+                               (unsigned long long)sub, sub ? *(const uint8_t *)(uintptr_t)(sub + 0x17c) : 99,
+                               sub ? *(const uint8_t *)(uintptr_t)(sub + 0x17d) : 99);
+                    }
+                }
+            }
+        }
+        if (addr == MOD_MAIN_BASE + 0xf9850ull && x0) {
+            static unsigned n;
+            if (n++ % 300 == 0) {
+                const uint8_t *t = (const uint8_t *)(uintptr_t)x0;
+                rt_log("res probe: RightCon a10 %u a1c %u a20 %u a30 %#x | 60 %u 64 %u 68 %u 6c %u",
+                       *(const uint32_t *)(t + 0xa10), *(const uint32_t *)(t + 0xa1c), *(const uint32_t *)(t + 0xa20),
+                       t[0xa30], *(const uint32_t *)(t + 0x60), t[0x64], *(const uint32_t *)(t + 0x68), t[0x6c]);
+                uint64_t sys = *(const uint64_t *)(uintptr_t)*(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x2282258ull);
+                const uint64_t *arr = sys ? *(const uint64_t *const *)(uintptr_t)(sys + 0x338) : 0;
+                const float *ref = (const float *)(uintptr_t)*(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x227cee0ull);
+                for (int k = 0; k < 2 && arr; k++) {
+                    const float *f = (const float *)(uintptr_t)(arr[k] + 0x160);
+                    rt_log("res probe:   ctl%d +160: %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f"
+                           " ref %.2f %.2f %.2f", k, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10],
+                           f[11], f[12], f[13], f[14], f[15], ref[0], ref[1], ref[2]);
+                }
+            }
+        }
+        if (addr == MOD_MAIN_BASE + 0x14f5440ull) {
+            uint64_t from = res_hit_lr - MOD_MAIN_BASE;
+            if (1) {
+                static unsigned said;
+                if (said++ < 200)
+                    rt_log("res probe: state change %#llx -> %u from main+%#llx", (unsigned long long)x0, (unsigned)x1,
+                           (unsigned long long)from);
+            }
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0xf9e20ull && x0) {
+            static unsigned n;
+            if (n++ % 300 == 0) {
+                const uint8_t *t = (const uint8_t *)(uintptr_t)x0;
+                uint64_t g = *(const uint64_t *)(uintptr_t)*(const uint64_t *)(uintptr_t)(MOD_MAIN_BASE + 0x227cdc8ull);
+                uint64_t gd = g ? *(const uint64_t *)(uintptr_t)(g + 0x28) : 0;
+                rt_log("res probe: PreZero a10 %u a14 %u a30 %#x 60 %u 64 %u 68 %u 6c %u | gd %#llx flags %#x",
+                       *(const uint32_t *)(t + 0xa10), *(const uint32_t *)(t + 0xa14), t[0xa30], *(const uint32_t *)(t + 0x60),
+                       t[0x64], *(const uint32_t *)(t + 0x68), t[0x6c], (unsigned long long)gd,
+                       gd ? *(const uint32_t *)(uintptr_t)(gd + 0x58498) : 0);
+            }
+        }
+        if (addr == MOD_MAIN_BASE + 0x109b30ull && x0) {
+            static unsigned n;
+            if (n++ % 300 == 0) {
+                const uint8_t *t = (const uint8_t *)(uintptr_t)x0;
+                uint64_t gd = (uint64_t)x0 - 0x58480;
+                rt_log("res probe: detector #%u flags %#x c28 %u c34 %u f20 %.1f f24 %.1f f2c %.1f f30 %.1f | gd506d8 %.1f",
+                       n, *(const uint32_t *)(t + 0x18), *(const uint32_t *)(t + 0x28), *(const uint32_t *)(t + 0x34),
+                       (double)*(const float *)(t + 0x20), (double)*(const float *)(t + 0x24),
+                       (double)*(const float *)(t + 0x2c), (double)*(const float *)(t + 0x30),
+                       (double)*(const float *)(uintptr_t)(gd + 0x506d8));
+            }
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0x104740ull && x0) {
+            static unsigned n;
+            if (n++ % 300 == 0) {
+                const float *o = (const float *)(uintptr_t)x0;
+                uint64_t gd = (uint64_t)x0 - 0x506c0;
+                const uint8_t *buf = *(const uint8_t *const *)(uintptr_t)(gd + 0x28);
+                int32_t cnt = *(const int32_t *)(uintptr_t)(gd + 0x30), head = *(const int32_t *)(uintptr_t)(gd + 0x34);
+                const float *smp = buf ? (const float *)(buf + 0xcc * (uint32_t)head) : 0;
+                if (smp) rt_log("res probe: newest sample +98 %.3f %.3f %.3f +a4 %.3f %.3f %.3f",
+                                (double)smp[0x98 / 4], (double)smp[0x9c / 4], (double)smp[0xa0 / 4], (double)smp[0xa4 / 4],
+                                (double)smp[0xa8 / 4], (double)smp[0xac / 4]);
+                rt_log("res probe: angle obj +18 %.2f +70 %.3f %.3f %.3f +7c %.3f %.3f %.3f | hist %p n %d head %d s %.3f %.3f %.3f",
+                       (double)o[6], (double)o[0x1c], (double)o[0x1d], (double)o[0x1e], (double)o[0x1f], (double)o[0x20],
+                       (double)o[0x21], (const void *)buf, cnt, head, smp ? (double)smp[0] : 0.0, smp ? (double)smp[1] : 0.0,
+                       smp ? (double)smp[2] : 0.0);
+            }
+        }
+        if (addr == MOD_MAIN_BASE + 0xf7830ull && x0) {
+            static unsigned n;
+            if (n++ % 300 == 0) {
+                const uint8_t *g = (const uint8_t *)(uintptr_t)x0;
+                const uint8_t *c = *(const uint8_t *const *)(g + 8);
+                int32_t idx = *(const int32_t *)(g + 0x4fb60);
+                if (c && *(const uint64_t *)(c + 0xc20)) {
+                    const uint64_t *vt = *(const uint64_t *const *)(uintptr_t)*(const uint64_t *)(c + 0xc20);
+                    rt_log("res probe: sub vtable main+%#llx slot6 main+%#llx", (unsigned long long)((uint64_t)vt - MOD_MAIN_BASE),
+                           (unsigned long long)(vt[6] - MOD_MAIN_BASE));
+                }
+                if (c) {
+                    const uint64_t *vt = *(const uint64_t *const *)c;
+                    rt_log("res probe: ctl vtable main+%#llx: %#llx %#llx %#llx %#llx %#llx %#llx %#llx %#llx", (unsigned long long)((uint64_t)vt - MOD_MAIN_BASE),
+                           (unsigned long long)(vt[0] - MOD_MAIN_BASE), (unsigned long long)(vt[1] - MOD_MAIN_BASE),
+                           (unsigned long long)(vt[2] - MOD_MAIN_BASE), (unsigned long long)(vt[3] - MOD_MAIN_BASE),
+                           (unsigned long long)(vt[4] - MOD_MAIN_BASE), (unsigned long long)(vt[5] - MOD_MAIN_BASE),
+                           (unsigned long long)(vt[6] - MOD_MAIN_BASE), (unsigned long long)(vt[7] - MOD_MAIN_BASE));
+                    const float *f = (const float *)(c + 0x154);
+                    rt_log("res probe: ctl +154 %.2f %.2f %.2f %.2f %.2f %.2f | +1fc %.2f %.2f %.2f %.2f | +10b0 %d +10a8 %lld",
+                           f[0], f[1], f[2], f[3], f[4], f[5], f[0x2a], f[0x2b], f[0x2c], f[0x2d],
+                           *(const int32_t *)(c + 0x10b0), (long long)*(const int64_t *)(c + 0x10a8));
+                }
+                if (c) rt_log("res probe: ctl bdc %d bd4 %d 148 %d sub17c %#x", *(const int32_t *)(c + 0xbdc),
+                              *(const int32_t *)(c + 0xbd4), *(const int32_t *)(c + 0x148),
+                              (*(const uint8_t *const *)(c + 0xc20))[0x17c]);
+                rt_log("res probe: history push: ctl %p idx %d new %d/%d sub %p | +98 %u +9c %u",
+                       (const void *)c, idx, c ? *(const int32_t *)(c + 0x14c) : -1, c ? *(const int32_t *)(c + 0x150) : -1,
+                       c ? *(const void *const *)(c + 0xc20) : 0, c ? *(const uint32_t *)(c + 0x98) : 0,
+                       c ? *(const uint32_t *)(c + 0x9c) : 0);
+            }
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0xf3c0d0ull) {
+            static uint64_t seen[24];
+            static unsigned n;
+            uint64_t lr = res_hit_lr;
+            unsigned i = 0;
+            for (; i < n; i++)
+                if (seen[i] == lr) break;
+            if (i == n && n < 24) {
+                seen[n++] = lr;
+                const float *v = (const float *)(uintptr_t)x0;
+                const float *b = (const float *)(uintptr_t)res_hit_x2;
+                rt_log("res probe: viewport apply from main+%#llx: rect %g,%g..%g,%g type %u | buffer virt %gx%g phys %g,%g..%g,%g",
+                       (unsigned long long)(lr - MOD_MAIN_BASE), v[2], v[3], v[4], v[5], *(const uint32_t *)(uintptr_t)(x0 + 0x18),
+                       b[2], b[3], b[4], b[5], b[6], b[7]);
+            }
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0x11a6510ull) {
+            static unsigned n;
+            if (n++ < 6) {
+                uint64_t h = (uint64_t)res_hit_x3;
+                const uint64_t *w = (const uint64_t *)(uintptr_t)h;
+                rt_log("res probe: 11a6510 heap %#llx words %#llx %#llx %#llx %#llx %#llx %#llx %#llx %#llx", (unsigned long long)h,
+                       (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2], (unsigned long long)w[3],
+                       (unsigned long long)w[4], (unsigned long long)w[5], (unsigned long long)w[6], (unsigned long long)w[7]);
+                for (int k = 2; k < 16; k++) {
+                    uint64_t p = w[k];
+                    if (p >= 0x7000000000ull && p < 0x7004000000ull) {
+                        const char *s = (const char *)(uintptr_t)p;
+                        if (s[0] > 32 && s[0] < 127) rt_log("res probe:   +%#x -> \"%.40s\"", k * 8, s);
+                    }
+                }
+            }
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0x1266190ull || addr == MOD_MAIN_BASE + 0xeff2c0ull) {
+            static uint64_t conv;
+            static unsigned n;
+            if (addr == MOD_MAIN_BASE + 0xeff2c0ull) { if (n < 40) rt_log("res probe: seq read-states"); return; }
+            if (!conv && x0 == 0x1373e2f48ull) conv = 0x1373e2598ull;
+            if (conv && x0 == 0x1373e2f48ull && n++ < 40)
+                rt_log("res probe: seq ctl-update, converter count %d last %lld", *(const int32_t *)(uintptr_t)(conv + 0x4b0),
+                       (long long)*(const int64_t *)(uintptr_t)(conv + 0x4a8));
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0xf510d0ull && x0) {
+            static unsigned m;
+            if (x0 == 0x1373e2598ull && m++ < 40) rt_log("res probe: seq converter");
+            static unsigned n;
+            const uint8_t *o0 = (const uint8_t *)(uintptr_t)x0;
+            const uint8_t *sb0 = *(const uint8_t *const *)(o0 + 0x20);
+            if (sb0 && *(const int32_t *)(sb0 + 0x178) == 1 && n++ % 120 == 0) {
+                const uint8_t *o = (const uint8_t *)(uintptr_t)x0;
+                const uint8_t *sb = *(const uint8_t *const *)(o + 0x20);
+                rt_log("res probe: converter %p sub %p type %u player %d | 4a8 %lld 4b0 %d 4b4 %u 4b7 %u",
+                       (const void *)o, (const void *)sb, sb ? sb[0x17d] : 99, sb ? *(const int32_t *)(sb + 0x178) : -9,
+                       (long long)*(const int64_t *)(o + 0x4a8), *(const int32_t *)(o + 0x4b0), o[0x4b4], o[0x4b7]);
+            }
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0x84a330ull) {
+            static unsigned said;
+            if (said++ < 30)
+                rt_log("res probe: assert-ish call w0 %#x w1 %u", (unsigned)x0, (unsigned)x1);
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0x1587540ull || addr == MOD_MAIN_BASE + 0x15879b0ull) {
+            static unsigned said;
+            if (said++ < 30)
+                rt_log("res probe: hidbus helper main+%#llx", (unsigned long long)(addr - MOD_MAIN_BASE));
+            return;
+        }
+        if (addr == MOD_MAIN_BASE + 0x84ea90ull && x1) {
+            static unsigned said;
+            if (said++ < 40)
+                rt_log("res probe: event flag %u set", *(const uint32_t *)(uintptr_t)x1);
+            return;
+        }
+        for (unsigned i = 0; i < sizeof rc / sizeof *rc; i++)
+            if (addr == MOD_MAIN_BASE + rc[i]) {
+                unsigned hc = ++rc_hits[i];
+                if (hc <= 2 || hc == 10 || hc == 100 || hc == 1000 || hc == 5000) {
+                    rt_log("res probe: ring-con main+%#llx hit %u (x0 %#llx, x1 %#llx) called from main+%#llx", (unsigned long long)rc[i], hc,
+                           (unsigned long long)x0, (unsigned long long)x1, (unsigned long long)(res_hit_lr - MOD_MAIN_BASE));
+                    if (rc[i] == 0x10c930 && x0) {
+                        // The state machine's own fields: the player index (+0x50), the style it waits to see at
+                        // +0x10 (it needs 4, a Joy-Con pair) and its state (+0x184, 1 is waiting).
+                        const uint32_t *o = (const uint32_t *)(uintptr_t)x0;
+                        rt_log("res probe: ring-con object: +0x10 %u, +0x50 %u, +0x184 %u", o[4], o[0x14], o[0x61]);
+                    }
+                }
+                return;
+            }
+        if (hits[slot]++ < 3) {
+            // The render display keeps the size it was given as two floats at +0x6b8, and makes its targets from
+            // them (main+0xfed840): reading them here says what the size patch actually left behind.
+            const float *size = (const float *)(uintptr_t)(x0 + 0x6b8);
+            rt_log("res probe: main+%#llx (x0 %#llx, +0x6b8 %.0fx%.0f)", (unsigned long long)(addr - MOD_MAIN_BASE),
+                   (unsigned long long)x0, (double)size[0], (double)size[1]);
+        }
+    }
     if (addr != SET_RENDER_SIZE) return;
     renderer = x0;
     g_fnprof = 0;
@@ -766,7 +1193,9 @@ void res_present(Cpu *c) {
     // recomp/patches-v143.txt `hook`) stops after 1800 presents (half a minute at 60 fps) and modes change at the
     // next start.
     static unsigned waited;
-    if (g_fnprof && !renderer && ++waited == 1800) {
+    // Ring Fit keeps its hooks for the whole run: the game re-creates its render display long after the half
+    // minute below, and an unhooked re-creation puts the frame back at the game's own size (res_fn_hit).
+    if (g_fnprof && !agl_display && !renderer && ++waited == 1800) {
         g_fnprof = 0;
         rt_log("resolution: the game's render size setup was not seen; DLSS modes change at the next start");
     }

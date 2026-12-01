@@ -18,12 +18,73 @@ site output main 112cdc f2c08708 f9401108    # movk x8, #0x438, lsl #32 -> ldr x
 site output main 1110cc d280f008 @page:x8    # mov x8, #0x780 -> adrp x8, page
 site output main 1110d4 f2c08708 f9401108    # movk x8, #0x438, lsl #32 -> ldr x8, [x8, #32]
 
+# The two graphics heaps beside it, 8 MiB at +0xa0 and 96 MiB at +0xa8, stored as a pair by the stp at main+0x1110c0:
+# the memory pools the game places its render targets in (flags 0x189 and its virtual twin 0x2a1, compressible),
+# sized for 1920x1080. A larger output's targets do not fit, and the game crashes on the null texture of a failed
+# placement as the first scene after the setup loads (main+0xfce85c). Both registers come from page +160 instead,
+# which runtime/resolution.c res_init_ringfit grows with the output's area.
+site output main 1110b8 320903e8 @page:x9    # mov w8, #0x800000 -> adrp x9, page
+site output main 1110bc 320707e9 a94a2528    # mov w9, #0x6000000 -> ldp x8, x9, [x9, #160]
+
+# The parents of those: the category heaps whose sizes main+0x10f650 writes at start, cSys 290 MiB and cGfx 220 MiB
+# first (then cRes, cSnd, ...). cSys holds the swapchain's three images, 25 MiB at 1920x1080 and 73 MiB at 3840x1600,
+# where it runs out at the title screen (a null buffer main+0x11a6c00 clears); cGfx holds the render-target heaps
+# above. Both sizes come from page +176 instead, grown by runtime/resolution.c res_init_ringfit. x8 keeps cSys for the
+# add at main+0x10f66c, which derives the next category from it as before.
+site output main 10f658 52a24408 @page:x8    # mov w8, #0x12200000 -> adrp x8, page
+site output main 10f65c 52a1b809 a94b2508    # mov w9, #0xdc00000 -> ldp x8, x9, [x8, #176]
+
 # The logical screen the renderer composes in, which the display bring-up (main+0xf0cb60) takes as its third
 # argument: a pointer to {width, height} its caller builds on the stack from a getter. The swapchain follows the
 # size above, this one the viewport, the UI layout and the final blit, and the two were the same 1920x1080 on the
 # console. Page +32 holds the pair in that order, so the argument becomes the page itself; x21 is only ever read as
 # that pointer (main+0xf0cc48, main+0xf0cc58, main+0xf0d340) before the function reuses it at main+0xf0d364.
 site output main f0cb80 aa0203f5 @page:x21 910082b5   # mov x21, x2 -> adrp x21, page; add x21, x21, #32
+
+# The frame's crop. Each frame the game's resolution update (main+0x168d20) takes the docked height, 1080, makes the
+# width 16/9 of it and hands the pair to the window's crop (nvnWindowSetCrop through main+0xf16290 and main+0xf154b0)
+# and to the display (main+0x111b210). The final copy into the window's image clips its viewport to that crop
+# (main+0xf95228), so a wider image kept 16:9 in its top-left corner and the present showed it with bars. The pair
+# comes from the floats at page +192 instead (s9 the width, s8 the height); x10 is first written at main+0x168e94.
+site output main 168dc0 1e230308 @page:x10    # ucvtf s8, w24 -> adrp x10, page
+site output main 168dc4 1e261000 2d582149     # fmov s0, #16.0 -> ldp s9, s8, [x10, #192]
+site output main 168dc8 1e200900 d503201f     # fmul s0, s8, s0 -> nop
+site output main 168dcc 1e245001 d503201f     # fmov s1, #9.0 -> nop
+site output main 168dd0 1e211809 d503201f     # fdiv s9, s0, s1 -> nop
+
+# The size the game composes its frame in, which the two above do not reach. agl's render-display setup
+# (main+0xfed2e0) takes a pointer to {width, height} as its fourth argument and converts the pair to the floats the
+# render-size setter (main+0xfed600) stores at the display's +0x6b8 and +0x6bc and turns into the viewport rect at
+# [+0x6e0]+0x10..+0x1c. Every render target of the frame is sized from those floats: the picture
+# (agl::RenderDisplay(color), main+0xfed9b8 through the factory main+0xf8d67c) and the 3D scene with it. x22 holds
+# the argument and is read only here before main+0xfed4d0 gives it another value, so the load takes the page's pair
+# instead. Page +32 holds {width, height} as two 32-bit ints, which the scvtf pair after the site converts.
+site output main fed460 2d4006c0 @page:x22 2d4406c0   # ldp s0, s1, [x22] -> adrp x22, page; ldp s0, s1, [x22, #32]
+
+# Entry hooks for RFA_RES_PROBE=1 (runtime/resolution.c res_fn_hit), which logs these as the game runs so the path
+# that really sizes the frame shows itself: the render-display configuration (main+0xff0640), the one that converts
+# the size and passes it on (main+0xfed2e0), the setter that stores it (main+0xfed600) and the creator that reads it
+# back to make the targets (main+0xfed840). A hook line puts FN_ENTER in these functions only, so every other
+# function loses the test (recomp/patches.py).
+hook main ff0640 fed2e0 fed600 fed840
+
+# The matrix builds of sead's perspective (main+0xf39b40, vtable slot +0x58 of main+0x21ffff8) and orthographic
+# (main+0xf39f70) projections. The game sets its cameras' aspect to a constant 16:9 (main+0xc2cf88, main+0xc21aa4)
+# and its layouts' projection to 1280x720, so a wider output stretches both; runtime/resolution.c res_fn_hit widens
+# exactly-16:9 projections to the output's shape as their matrix is built.
+hook main f39b40 f39f70
+
+# The game's Ring-Con bring-up (main+0x10d350), which asks nn::hidbus for the bus handle only when the controller it
+# found reports kind 2 at its +0x17d (the Joy-Con pair among the five kinds main+0xf4ff50 assigns). Hooked so
+# RFA_RES_PROBE=1 says whether the game reaches it at all: it never reached hidbus in any run, and this separates a
+# game that asks and is refused from one that never asks.
+hook main fca50 f3c0d0 11a6510 1266190 eff2c0 f510d0 f7830 101dd0 104390 104740 109b30 14f5440 fc380 fd580 fc710 f9520 f95c0 f9600 f9610 f9670 f96a0 f9790 f9850 f99c0 f9ae0 f9cc0 f9e20 fa080 fa160 fa290 fa5e0 fa790 fab80 fac00 faec0 faf00 faf60 faf90 10cd10 8ea3f0 9ba580 983880 983f90 84a330 1587540 15879b0 10d4e0 10d7e0 84ea90 10d350 10d1c0 10bbf0 10c930 f4ff50 10cb20 fc1d0 10e690 10e780 10ebe0 fa6c0 c69df0 c6a270 c6a700 c6a790 fb680 fb060 45f890 9b31b0 45e7b0 817020 817170 8ea3e0 4183b0 418b20 41d5c0 617670 7ff0e0
+
+# The display's bring-up (main+0xf0cb60), which turns the output size it holds as two 32-bit ints at +0xb4 into the
+# floats at +0x120/+0x124 (main+0xf0cc44) that the present blit sizes itself from. runtime/resolution.c res_fn_hit
+# puts the wanted size in that pair at the entry, before the conversion reads it: the `site output main 112cd8`
+# pair above only reaches the configuration's defaults, and the game does not take them for this field.
+hook main f0cb60
 
 # main: 180 spin waits
 spin main 57640 57648   # 3 instructions; loads

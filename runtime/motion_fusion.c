@@ -77,6 +77,7 @@ struct MotionFusion {
     char calib_pad[128];   // the controller the attempt measures (input.c pad_identity), written with the bias
     int calib_result;      // MOTION_CALIB_NONE, _DONE, _FAILED or _MOVED: the outcome the row shows between attempts
     int persist;           // the gamepad's instance: a finished calibration is written to ringfit.ini
+    int auto_bias;         // the drift tracker runs whatever gyro_auto_bias says (motion_auto_bias)
     // The drift tracker: the estimate (rad/s, on top of gyro_bias when gyro_calibration is on), whether it settled,
     // and the rest window it is learned from. The estimate belongs to the controller and to the bias it was learned
     // against: kept through restarts, cleared with a new controller, a new calibration or a change of
@@ -322,7 +323,7 @@ static int calib_sample(MotionFusion *m, const double g[3], double *spread) {
 
 void motion_feed(MotionFusion *m, const double acc[3], const double gyro_raw[3], uint64_t now) {
     // Read before the lock: a settings change takes cfg.c's lock.
-    const int calib_on = motion_calibration_enabled(), auto_on = motion_auto_bias_enabled();
+    const int calib_on = motion_calibration_enabled(), auto_on = m->auto_bias || motion_auto_bias_enabled();
     double saved[3] = {0, 0, 0}, spread = 0, drift[3] = {0, 0, 0};
     char saved_pad[sizeof m->calib_pad] = "";
     int ended = 0, timed_out = 0, samples = 0, settled = 0;
@@ -411,6 +412,12 @@ int motion_read(MotionFusion *m, MotionState *out, int max, uint64_t now) {
     }
     plat_mutex_unlock_shared(&m->lock);
     return n;
+}
+
+void motion_auto_bias(MotionFusion *m) {
+    plat_mutex_lock(&m->lock);
+    m->auto_bias = 1;
+    plat_mutex_unlock(&m->lock);
 }
 
 void motion_restart(MotionFusion *m) {

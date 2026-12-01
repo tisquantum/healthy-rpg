@@ -15,6 +15,8 @@
 #include "gfx.h"
 #include "host.h"
 #include "input.h"
+#include "input_map.h"
+#include "joycon.h"
 #include "ov.h"
 #include "platform/platform.h"
 
@@ -32,6 +34,30 @@ enum { STYLE_FULL_KEY = 1, STYLE_HANDHELD = 2, STYLE_JOY_DUAL = 4, STYLE_JOY_LEF
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static uint32_t styles = STYLE_FULL_KEY;
 static int enabled, allowed = 1, mouse_ready, keyboard_ready;
+// SetNpadJoyAssignmentModeSingle on the pad: 0 while it is a pair, else the style of the one Joy-Con the game asked
+// for. Ring Fit Adventure sets its controller to a single right Joy-Con (the one in the Ring-Con) and then asks for
+// the assignment again and again; answering "a pair" every time leaves it waiting for the single one. One word each,
+// read without the lock like `styles`.
+static uint32_t joy_single_style;
+// The leg strap's Joy-Con. Ring Fit Adventure plays with two single Joy-Cons, the right one (controller id 0) in the
+// Ring-Con and the left one (id 1, the second player's id) in the leg strap, and its Attachment Guide waits for a
+// button on each before it goes on. The host has one controller, so the left Joy-Con is the same hardware answered a
+// second time: present once the game has made id 0 a single right Joy-Con and listed id 1 among its supported ids.
+#define LEFT_PAD_ID 1u
+static int allowed_left;   // SetSupportedNpadIdType listed LEFT_PAD_ID (under the lock)
+// The left Joy-Con's assignment mode. Making id 0 a single Joy-Con moves the other half of the pair to an id of its
+// own, single as well; Ring Fit Adventure then sets that id back to dual, where a lone left Joy-Con reports as a pair
+// with only its left half connected. Its setup flow (ConSupWait, main+0xfc380) calls SetNpadJoyAssignmentModeDual on
+// id 1 every frame until GetNpadJoyAssignment says dual, and goes on to the Ring-Con calibration only then.
+static uint32_t left_dual;
+
+static int left_pad_on(void) {
+    return enabled && allowed_left && __atomic_load_n(&joy_single_style, __ATOMIC_RELAXED) == STYLE_JOY_RIGHT;
+}
+// The style the left Joy-Con reports as: one Joy-Con while its id is single, a pair with the left half alone in dual.
+static uint32_t left_style(void) {
+    return __atomic_load_n(&left_dual, __ATOMIC_RELAXED) ? STYLE_JOY_DUAL : STYLE_JOY_LEFT;
+}
 static int64_t sample;
 
 static uint32_t pad_id(void) { return ov_handheld() ? 0x20u : 0u; }
@@ -44,6 +70,8 @@ static uint32_t pad_id(void) { return ov_handheld() ? 0x20u : 0u; }
 static uint32_t pad_style(void) {
     uint32_t s = __atomic_load_n(&styles, __ATOMIC_RELAXED);
     if (ov_handheld()) return s & STYLE_HANDHELD ? STYLE_HANDHELD : STYLE_JOY_DUAL;
+    uint32_t single = __atomic_load_n(&joy_single_style, __ATOMIC_RELAXED);
+    if (single && s & single) return single;
     if (s & STYLE_JOY_DUAL) return STYLE_JOY_DUAL;
     if (s & STYLE_FULL_KEY) return STYLE_FULL_KEY;
     if (s & STYLE_HANDHELD) return STYLE_HANDHELD;
@@ -76,18 +104,25 @@ static void ov_supported_ids(Cpu *c) {
     const uint32_t *ids = arg_p(c, 0);
     uint64_t n = arg_x(c, 1);
     if (n > 10 || (!ids && n)) rt_fatal("nn::hid::SetSupportedNpadIdType: invalid id list (%llu ids)", (unsigned long long)n);
-    int ok = 0;
-    for (uint64_t i = 0; i < n; i++) ok |= ids[i] == pad_id();
+    int ok = 0, left = 0;
+    for (uint64_t i = 0; i < n; i++) ok |= ids[i] == pad_id(), left |= ids[i] == LEFT_PAD_ID;
     plat_mutex_lock(&lock);
     allowed = ok;
+    allowed_left = left;
     plat_mutex_unlock(&lock);
 }
 
 // void SetSupportedNpadStyleSet(NpadStyleSet styles)
 static void ov_supported_styles(Cpu *c) {
+    uint32_t set = (uint32_t)arg_x(c, 0);
     plat_mutex_lock(&lock);
-    styles = (uint32_t)arg_x(c, 0);
+    int changed = set != styles;
+    styles = set;
     plat_mutex_unlock(&lock);
+    // Which styles the game will accept decides what the host's one controller reports as, and with it whether the
+    // game sees a Joy-Con rail to look for a Ring-Con on: logged on every change, because a game that asks only for
+    // full-key never opens the bus (ov_ringcon.c).
+    if (changed) rt_log("hid: the game accepts styles %#x; the controller reports as %s", set, style_name(pad_style()));
 }
 
 // NpadStyleSet GetNpadStyleSet(const NpadIdType &id)
@@ -95,8 +130,85 @@ static void ov_style_set(Cpu *c) {
     uint32_t id = *need_id(c, 0, "GetNpadStyleSet");
     plat_mutex_lock_shared(&lock);
     uint32_t v = enabled && allowed && id == pad_id() ? styles & pad_style() : 0;
+    if (id == LEFT_PAD_ID && left_pad_on()) v = styles & left_style();
     plat_mutex_unlock_shared(&lock);
+    // Which controllers the game asks about, once per id: a game that wants a controller the host does not have
+    // reports styles 0 for it, and Ring Fit's Ring-Con bring-up needs every controller it tracks to be a pair.
+    if (rt_knob("PAD_LOG", "0")) {
+        static uint32_t seen[8];
+        static unsigned n;
+        unsigned i = 0;
+        for (; i < n; i++)
+            if (seen[i] == id) break;
+        if (i == n && n < 8) {
+            seen[n++] = id;
+            rt_log("hid: the game asks about controller %#x: styles %#x", id, v);
+        }
+    }
     ret_x(c, v);
+}
+
+// The host's sticks, L and left stick click as the player's body (pose_ring, leg_fill): the right stick turns the
+// Ring-Con, the left stick pushed forward or L jogs, the left stick click squats. Written on every poll of the
+// controller, read by the six-axis answers.
+static volatile int32_t body_rx, body_ry, body_ly;
+static volatile uint32_t body_jog, body_squat;
+
+// A right Joy-Con on its own has one stick and no D-pad, and Ring Fit Adventure, which plays with one in the Ring-Con,
+// moves through its menus with that stick. The host's left stick and D-pad steer it, with the stick direction bits
+// (16..23, right stick at 20) to match; the host's right stick tilts the Ring-Con instead (pose_ring).
+static void right_joycon_stick(NpadState *s) {
+    enum { FULL = 32767, DIR = 16384 };
+    uint64_t b = s->buttons;
+    __atomic_store_n(&body_rx, s->rx, __ATOMIC_RELAXED);
+    __atomic_store_n(&body_ry, s->ry, __ATOMIC_RELAXED);
+    __atomic_store_n(&body_ly, s->ly, __ATOMIC_RELAXED);
+    __atomic_store_n(&body_jog, (uint32_t)(b >> B_L & 1), __ATOMIC_RELAXED);
+    __atomic_store_n(&body_squat, (uint32_t)(b >> B_STICK_L & 1), __ATOMIC_RELAXED);
+    int32_t dx = (b >> B_RIGHT & 1) - (b >> B_LEFT & 1), dy = (b >> B_UP & 1) - (b >> B_DOWN & 1);
+    int32_t x = s->lx, y = s->ly;
+    int64_t r = (int64_t)x * x + (int64_t)y * y;
+    if ((dx || dy) && (int64_t)FULL * FULL > r) x = dx * FULL, y = dy * FULL;
+    s->rx = x, s->ry = y;
+    b &= ~(0xfull << B_SR_LEFT | 1ull << B_LEFT | 1ull << B_UP | 1ull << B_RIGHT | 1ull << B_DOWN);
+    if (x < -DIR) b |= 1ull << B_SR_LEFT;
+    if (y > DIR) b |= 1ull << B_SR_UP;
+    if (x > DIR) b |= 1ull << B_SR_RIGHT;
+    if (y < -DIR) b |= 1ull << B_SR_DOWN;
+    s->buttons = b;
+}
+
+// SetNpadJoyHoldType: 1 horizontal, 0 vertical (the SDK's default). A single Joy-Con held sideways reports its stick
+// turned with it, so that up is towards its rail (native_merge).
+static volatile int32_t hold_horizontal;
+
+// The stick direction bits of a stick (B_SL_* for the left stick, B_SR_* for the right: first is the LEFT bit).
+static uint64_t stick_dirs(int32_t x, int32_t y, int first) {
+    enum { DIR = 16384 };
+    uint64_t b = 0;
+    if (x < -DIR) b |= 1ull << first;
+    if (y > DIR) b |= 1ull << (first + 1);
+    if (x > DIR) b |= 1ull << (first + 2);
+    if (y < -DIR) b |= 1ull << (first + 3);
+    return b;
+}
+
+// A native Joy-Con (joycon.c) on top of what the host's controls gave: its buttons ORed in and its stick in place of
+// the host's when it is pushed further, the left Joy-Con's as the left stick and the right one's as the right stick.
+// single: the Joy-Con is a controller of its own, whose stick turns with it in the horizontal hold (the right one's
+// rail on top puts its top end to the right, the left one's to the left).
+static void native_merge(NpadState *s, int side, int single) {
+    uint64_t b;
+    int32_t x, y;
+    if (!joycon_pad(side, &b, &x, &y)) return;
+    if (single && __atomic_load_n(&hold_horizontal, __ATOMIC_RELAXED)) {
+        int32_t vx = x, vy = y;
+        if (side == JOYCON_RIGHT) x = vy, y = -vx;
+        else x = -vy, y = vx;
+    }
+    int32_t *sx = side == JOYCON_RIGHT ? &s->rx : &s->lx, *sy = side == JOYCON_RIGHT ? &s->ry : &s->ly;
+    if ((int64_t)x * x + (int64_t)y * y > (int64_t)*sx * *sx + (int64_t)*sy * *sy) *sx = x, *sy = y;
+    s->buttons |= b | stick_dirs(*sx, *sy, side == JOYCON_RIGHT ? B_SR_LEFT : B_SL_LEFT);
 }
 
 // int GetNpadStates(<State> *out, int count, const NpadIdType &id): the newest state only. want: the style of the
@@ -110,12 +222,36 @@ static void npad_states(Cpu *c, uint32_t want) {
     plat_mutex_lock(&lock);
     NpadState s = {.sampling = ++sample};
     int live = want && enabled && allowed && id == pad_id() && want == pad_style() && (styles & want);
+    int left = id == LEFT_PAD_ID && want == left_style() && left_pad_on() && (styles & want);
     plat_mutex_unlock(&lock);
-    if (live) {
-        s.attributes = ATTR_CONNECTED | (want == STYLE_JOY_DUAL ? ATTR_LEFT_CONNECTED | ATTR_RIGHT_CONNECTED : 0);
+    if (rt_knob("PAD_LOG", "0")) {   // each (overload, controller) the game reads, the first time, and whether it was live
+        static uint32_t seen[16];
+        static unsigned n;
+        uint32_t key = want << 8 | id;
+        unsigned i = 0;
+        for (; i < n; i++)
+            if (seen[i] == key) break;
+        if (i == n && n < 16) {
+            seen[n++] = key;
+            rt_log("hid: GetNpadStates(%s, controller %#x): %s", style_name(want), id, live || left ? "live" : "not connected");
+        }
+    }
+    if (live || left) {
+        s.attributes = ATTR_CONNECTED | (left ? ATTR_LEFT_CONNECTED
+                                       : want == STYLE_JOY_DUAL ? ATTR_LEFT_CONNECTED | ATTR_RIGHT_CONNECTED
+                                       : want == STYLE_JOY_LEFT ? ATTR_LEFT_CONNECTED
+                                       : want == STYLE_JOY_RIGHT ? ATTR_RIGHT_CONNECTED : 0);
         input_poll(&s.buttons, &s.lx, &s.ly, &s.rx, &s.ry);
-        quicksave_guest(c);   // quick save and load call into the game here, between two of its own calls
-        vk_reflex_marker(6, vk_reflex_frame());   // VK_LATENCY_MARKER_INPUT_SAMPLE_NV
+        if (live && want == STYLE_JOY_RIGHT) right_joycon_stick(&s);
+        // The real Joy-Cons where they are connected: the left one is the leg strap's controller (or the left half of
+        // a pair), the right one the Ring-Con's.
+        if (left || (live && want == STYLE_JOY_LEFT)) native_merge(&s, JOYCON_LEFT, 1);
+        else if (live && want == STYLE_JOY_RIGHT) native_merge(&s, JOYCON_RIGHT, 1);
+        else if (live) native_merge(&s, JOYCON_LEFT, 0), native_merge(&s, JOYCON_RIGHT, 0);
+        if (live) {
+            quicksave_guest(c);   // quick save and load call into the game here, between two of its own calls
+            vk_reflex_marker(6, vk_reflex_frame());   // VK_LATENCY_MARKER_INPUT_SAMPLE_NV
+        }
     }
     *out = s;
     ret_x(c, 1);
@@ -130,6 +266,8 @@ static void ov_states_joy_right(Cpu *c) { npad_states(c, STYLE_JOY_RIGHT); }
 static void ov_hold_type(Cpu *c) {
     int64_t t = (int32_t)arg_x(c, 0);
     if (t < 0 || t > 1) rt_fatal("nn::hid::SetNpadJoyHoldType: invalid hold type %lld", (long long)t);
+    if (__atomic_exchange_n(&hold_horizontal, (int32_t)t, __ATOMIC_RELAXED) != t || rt_knob("PAD_LOG", "0"))
+        rt_log("hid: SetNpadJoyHoldType(%s)", t ? "horizontal" : "vertical");
 }
 
 // void DisconnectNpad(const NpadIdType &id): only the controller in use (handheld mode disconnects player 1)
@@ -320,6 +458,17 @@ static int vibration_side(const uint32_t *h, const char *fn) {
     return -1;
 }
 
+static volatile int32_t native_had[2];   // native_fill has had samples from that Joy-Con
+
+// The native Joy-Con (joycon.c) a vibration or six-axis handle names, or -1. The Joy-Con styles number their devices
+// 0 for the left Joy-Con and 1 for the right, a pair and a single Joy-Con alike, so the device index is the side.
+static int native_side(const uint32_t *h) {
+    uint32_t v = *h, style = v & 0xff, dev = v >> 16 & 0xff;
+    if (style != STYLE_INDEX_JOY_DUAL && style != STYLE_INDEX_JOY_LEFT && style != STYLE_INDEX_JOY_RIGHT) return -1;
+    // A Joy-Con that has sent motion stays the source while it reconnects (native_fill holds its last samples).
+    return dev < 2 && (joycon_ready((int)dev) || __atomic_load_n(&native_had[dev], __ATOMIC_RELAXED)) ? (int)dev : -1;
+}
+
 static PlatMutex vib_lock = PLAT_MUTEX_INIT;
 static VibrationValue vib_last[2] = {{0, 160, 0, 320}, {0, 160, 0, 320}};   // vib_lock
 static uint64_t vib_at[2], sent_at;                                          // vib_lock
@@ -374,6 +523,23 @@ static void play(int side, const VibrationValue *v) {
     plat_mutex_unlock(&vib_lock);
 }
 
+// A vibration for a native Joy-Con: its own HD rumble plays the game's value as given, scaled by RFA_RUMBLE_STRENGTH
+// over its default (130 % plays it unchanged; the curve is for a gamepad's motors and is not applied).
+static void native_play(int side, const VibrationValue *v) {
+    if (!v) rt_fatal("nn::hid::detail::SendVibrationValue: null value");
+    rumble_cfg();
+    plat_mutex_lock_shared(&vib_lock);
+    float k = vib_allowed ? rumble_strength / 1.3f : 0;
+    plat_mutex_unlock_shared(&vib_lock);
+    joycon_rumble(side, clamp01(v->amp_low * k), v->freq_low, clamp01(v->amp_high * k), v->freq_high);
+}
+
+static void send_one(const uint32_t *h, const VibrationValue *v, const char *fn) {
+    int js = native_side(need_handle(h, fn));
+    if (js >= 0) native_play(js, v);
+    else play(vibration_side(h, fn), v);
+}
+
 // Result detail::InitializeVibrationDevice(const VibrationDeviceHandle &)
 static void ov_vib_init(Cpu *c) {
     static volatile int32_t logged;
@@ -385,7 +551,7 @@ static void ov_vib_init(Cpu *c) {
 
 // Result detail::SendVibrationValue(const VibrationDeviceHandle &, const VibrationValue &)
 static void ov_vib_send(Cpu *c) {
-    play(vibration_side(arg_p(c, 0), "SendVibrationValue"), arg_p(c, 1));
+    send_one(arg_p(c, 0), arg_p(c, 1), "SendVibrationValue");
     ret_x(c, 0);
 }
 
@@ -395,7 +561,7 @@ static void ov_vib_send_many(Cpu *c) {
     const VibrationValue *v = arg_p(c, 1);
     int n = (int)arg_x(c, 2);
     if (n < 0 || (n && (!h || !v))) rt_fatal("nn::hid::detail::SendVibrationValues: invalid batch (%d values)", n);
-    for (int i = 0; i < n; i++) play(vibration_side(&h[i], "SendVibrationValues"), &v[i]);
+    for (int i = 0; i < n; i++) send_one(&h[i], &v[i], "SendVibrationValues");
     ret_x(c, 0);
 }
 
@@ -416,7 +582,9 @@ static void ov_vib_actual(Cpu *c) {
 static void ov_vib_info(Cpu *c) {
     VibrationDeviceInfo *out = arg_p(c, 0);
     if (!out) rt_fatal("nn::hid::detail::GetVibrationDeviceInfo: null output");
-    int side = vibration_side(arg_p(c, 1), "GetVibrationDeviceInfo");
+    const uint32_t *h = need_handle(arg_p(c, 1), "GetVibrationDeviceInfo");
+    int side = native_side(h);
+    if (side < 0) side = vibration_side(h, "GetVibrationDeviceInfo");
     *out = side >= 0 ? (VibrationDeviceInfo){1, (uint32_t)side + 1} : (VibrationDeviceInfo){0, 0};
     ret_x(c, 0);
 }
@@ -425,7 +593,8 @@ static void ov_vib_info(Cpu *c) {
 static void ov_vib_mounted(Cpu *c) {
     uint8_t *out = arg_p(c, 0);
     if (!out) rt_fatal("nn::hid::detail::IsVibrationDeviceMounted: null output");
-    *out = vibration_side(arg_p(c, 1), "IsVibrationDeviceMounted") >= 0;
+    const uint32_t *h = need_handle(arg_p(c, 1), "IsVibrationDeviceMounted");
+    *out = native_side(h) >= 0 || vibration_side(h, "IsVibrationDeviceMounted") >= 0;
     ret_x(c, 0);
 }
 
@@ -484,23 +653,286 @@ static void ov_six_stop(Cpu *c) {
     ret_x(c, 0);
 }
 
+// ---- the player's body without motion sensors
+// A gamepad without a gyro gives Ring Fit Adventure nothing to see the player move by, and its poses ("Raise both
+// arms"), its jogging and its setup's leg strap and calibration steps all read the two Joy-Cons' orientation. Both
+// are answered from the controls instead:
+// - the Ring-Con's Joy-Con lies across the top of the ring, its long axis (y) from the player's left to right, and
+//   turns about that axis with the right stick: centred, the ring is held upright in front
+//   of the chest (the game's ring tilt, main+0x104390, reads 0 degrees); pushed up, it is raised overhead (face down,
+//   -90); pulled down, it is lowered, face up (90, which is also lying flat: the setup's "Place the Ring-Con on a flat
+//   surface" waits for it).
+//   Left and right turn it towards that side by up to RING_TURN degrees, which is how the game aims with the ring.
+//   Centred, its face points along the reference's x axis, which the game takes as ahead (main+0x104390's history).
+//   It follows the stick at up to POSE_RATE degrees a second, so the gyro sees the turn and IsSixAxisSensorAtRest the
+//   stop.
+// - the leg strap's Joy-Con stands upright on the thigh (its y axis up, which the strap step, main+0xfca50, checks),
+//   and jogs in place while the left stick is pushed forward (JOG_MIN_HZ to JOG_MAX_HZ strides a second with how far)
+//   or L is held (JOG_MAX_HZ): each stride lifts the thigh JOG_LIFT degrees forward (the knee up, its y axis towards
+//   the face's side) and drops it back upright, with a jolt of JOG_BOUNCE G as this foot lands and half that as the
+//   other one does.
+//   While the left stick is clicked in, the thigh turns SQUAT_TILT degrees forward: a squat or a raised knee.
+// dir holds the controller's axes in the reference frame (z up); acc is gravity as the accelerometer reads it (-up in
+// the controller's axes, G) and gyro the turn rate in revolutions a second. The ring's heading is a degree off the
+// reference: the game drops samples whose direction is exactly the identity, as from a sensor not yet running
+// (main+0xf510d0).
+#define POSE_RATE 270.0   // degrees a second the ring turns towards the stick
+#define RING_TURN 60.0
+#define RING_HEADING 271.0   // the face ahead, a degree off: the game drops samples whose direction is the identity
+#define SQUAT_TILT 80.0
+#define JOG_MIN_HZ 1.0   // strides of the strapped leg a second: two steps each
+#define JOG_MAX_HZ 1.6
+#define JOG_LIFT 60.0
+#define JOG_BOUNCE 1.5   // G as the strapped foot lands
+#define POSE_DT_NS 5000000ll
+
+// A pose from lying face up: turned by roll_deg about the controller's z axis, then by a_deg about its x axis (axis 0)
+// or y axis (axis 1), then by the heading about the reference's z; rate_deg, roll_rate and heading_rate the turns in
+// degrees a second, bounce a vertical acceleration on top of gravity (G).
+static void pose_fill(MotionState *m, int axis, double a_deg, double rate_deg, double roll_deg, double roll_rate,
+                      double bounce, double heading_deg, double heading_rate) {
+    double a = a_deg * M_PI / 180, h = heading_deg * M_PI / 180, ca = cos(a), sa = sin(a), ch = cos(h), sh = sin(h);
+    double g = roll_deg * M_PI / 180, cg = cos(g), sg = sin(g);
+    const double rolled[3][3] = {{cg, sg, 0}, {-sg, cg, 0}, {0, 0, 1}};   // the axes after the roll about z
+    double rows[3][3];
+    for (int k = 0; k < 3; k++) {   // the turn about the rolled x or y axis, as combinations of the rolled axes
+        if (axis) {
+            rows[0][k] = ca * rolled[0][k] - sa * rolled[2][k];
+            rows[1][k] = rolled[1][k];
+            rows[2][k] = sa * rolled[0][k] + ca * rolled[2][k];
+        } else {
+            rows[0][k] = rolled[0][k];
+            rows[1][k] = ca * rolled[1][k] + sa * rolled[2][k];
+            rows[2][k] = -sa * rolled[1][k] + ca * rolled[2][k];
+        }
+    }
+    for (int r = 0; r < 3; r++) {
+        m->dir[r * 3 + 0] = (float)(rows[r][0] * ch - rows[r][1] * sh);
+        m->dir[r * 3 + 1] = (float)(rows[r][0] * sh + rows[r][1] * ch);
+        m->dir[r * 3 + 2] = (float)rows[r][2];
+        m->acc[r] = (float)(-rows[r][2] * (1.0 + bounce));
+    }
+    m->gyro[0] = m->gyro[1] = 0;
+    m->gyro[axis] = (float)(rate_deg / 360.0);
+    m->gyro[2] = (float)(roll_rate / 360.0);
+    for (int r = 0; r < 3; r++) m->gyro[r] += (float)(rows[r][2] * heading_rate / 360.0);   // the reference's z
+    m->attributes = 1, m->delta_ns = POSE_DT_NS;
+}
+
+// One eased angle: towards target at up to POSE_RATE degrees a second of host time.
+typedef struct { double cur, rate; } Eased;
+static void ease(Eased *e, double target, double dt) {
+    double step = POSE_RATE * dt, d = target - e->cur;
+    double moved = fabs(d) <= step ? d : (d > 0 ? step : -step);
+    e->cur += moved;
+    e->rate = moved / dt;
+}
+
+// The ring's turn about the Joy-Con's y axis from face up (90 held in front, its x axis down; 180 face down, which the
+// game shows as the ring raised; 0 face up, lowered and also lying flat) and its turn to the side, eased towards the
+// right stick as host time passes; rates in degrees a second. The directions are the ones the game shows: up raises
+// the ring, right turns it right.
+static void ring_turn(Eased *pitch, Eased *turn) {
+    static Eased p = {90.0, 0}, r = {0, 0};
+    static int64_t last;
+    static PlatMutex lk = PLAT_MUTEX_INIT;
+    int64_t now = (int64_t)kern_now_ns();
+    double tp = 90.0 + 90.0 * __atomic_load_n(&body_ry, __ATOMIC_RELAXED) / 32767.0;
+    double tr = RING_TURN * __atomic_load_n(&body_rx, __ATOMIC_RELAXED) / 32767.0;
+    plat_mutex_lock(&lk);
+    double dt = last ? (double)(now - last) / 1e9 : 0;
+    if (dt > 0.1) dt = 0.1;
+    if (dt > 0.001) {   // reads closer together than a millisecond keep the last rates
+        ease(&p, tp, dt);
+        ease(&r, tr, dt);
+        last = now;
+    } else if (!last)
+        last = now;
+    *pitch = p, *turn = r;
+    plat_mutex_unlock(&lk);
+}
+
+static void pose_ring(MotionState *s, int max) {
+    Eased p, r;
+    ring_turn(&p, &r);
+    // RFA_RING_HEADING (degrees) turns what counts as ahead, for a game build that takes another axis as the front.
+    const char *hv = cfg_get("RFA_RING_HEADING");
+    double heading = hv && *hv ? atof(hv) : RING_HEADING;
+    int64_t now = (int64_t)(kern_now_ns() / POSE_DT_NS);
+    for (int i = 0; i < max; i++) {
+        pose_fill(&s[i], 1, p.cur, p.rate, 0, 0, 0, heading + r.cur, r.rate);
+        s[i].sampling = now - i;
+    }
+}
+
+static int ring_at_rest(void) {
+    Eased p, r;
+    ring_turn(&p, &r);
+    return fabs(p.rate) < 3.6 && fabs(r.rate) < 3.6;
+}
+
+// The leg strap's Joy-Con (L) on LEFT_PAD_ID, or 0 for another handle.
+static int leg_fill(MotionState *s, int max, const uint32_t *h) {
+    uint32_t v = *h, style = v & 0xff, dev = v >> 16 & 0xff;
+    int left = (style == STYLE_INDEX_JOY_DUAL && dev == 0) || style == STYLE_INDEX_JOY_LEFT;
+    if ((v >> 8 & 0xff) != LEFT_PAD_ID || !left || !left_pad_on()) return 0;
+    // The jog's phase advances with host time at the stick's step rate, so a change of pace keeps the stride smooth.
+    static double phase;   // radians
+    static int64_t jog_last;
+    int64_t ns = (int64_t)kern_now_ns(), now = ns / POSE_DT_NS;
+    double push = __atomic_load_n(&body_ly, __ATOMIC_RELAXED) / 32767.0, hz = 0;
+    if (push > 0.25) hz = JOG_MIN_HZ + (JOG_MAX_HZ - JOG_MIN_HZ) * (push - 0.25) / 0.75;
+    if (__atomic_load_n(&body_jog, __ATOMIC_RELAXED)) hz = JOG_MAX_HZ;
+    double jdt = jog_last ? (double)(ns - jog_last) / 1e9 : 0;
+    if (jdt > 0.1) jdt = 0.1;
+    jog_last = ns;
+    double w = 2 * M_PI * hz;
+    static int jogging;
+    if ((hz > 0) != jogging) {
+        jogging = hz > 0;
+        if (rt_knob("PAD_LOG", "0")) rt_log("hid: the leg strap's Joy-Con %s", jogging ? "starts jogging" : "stands");
+    }
+    if (hz > 0)
+        phase += w * jdt;
+    else if (sin(phase) != 0)   // standing: the stride settles back to upright
+        phase = 0;
+    static Eased squat = {90.0, 0};
+    static int64_t squat_last;
+    double sdt = squat_last ? (double)(ns - squat_last) / 1e9 : 0;
+    if (sdt > 0.001) {
+        ease(&squat, __atomic_load_n(&body_squat, __ATOMIC_RELAXED) ? 90.0 - SQUAT_TILT : 90.0, sdt > 0.1 ? 0.1 : sdt);
+        squat_last = ns;
+    } else if (!squat_last)
+        squat_last = ns;
+    for (int i = 0; i < max; i++) {
+        double a = squat.cur, rate = squat.rate, bounce = 0;
+        if (hz > 0) {
+            double ph = phase - w * (double)(i * POSE_DT_NS) / 1e9;   // the older samples, a step back each
+            a += JOG_LIFT / 2 * (1 - cos(ph));   // upright at 0, the knee highest half a stride later
+            rate += JOG_LIFT / 2 * w * sin(ph);   // degrees a second
+            double land = cos(ph) > 0 ? pow(cos(ph), 8) : 0, other = cos(ph) < 0 ? pow(-cos(ph), 8) : 0;
+            bounce = JOG_BOUNCE * land + JOG_BOUNCE / 2 * other;
+        }
+        pose_fill(&s[i], 0, a, rate, 0, 0, bounce, 1.0, 0);   // a degree off, as the ring (main+0xf510d0)
+        s[i].sampling = now - i;
+    }
+    static volatile int32_t logged;
+    once(&logged, "hid: the leg strap's Joy-Con (handle %#x) stands on the player's thigh; the left stick forward or L "
+                  "jogs, L3 squats", v);
+    return 1;
+}
+
 // All max entries, newest first: the game reads all 16 it asks for and ignores the count (main+0x2a268e0). A short
 // history repeats its oldest sample. No motion (sensor not started, no gamepad, one without a gyro, RFA_MOTION=0):
-// a controller lying still, not marked connected.
+// the posture the controls give it (pose_ring).
+static int native_fill(int side, MotionState *s, int max);
+
+// RFA_PAD_LOG=1: every 2 s, each six-axis handle the game read since the last line, how often, from which source, and
+// the newest sample it got: its sampling number and the controller's y axis in the reference frame (z is up, so the
+// last value is how upright the y axis stands, which the leg strap step tests against 0.9).
+static void six_trace(const uint32_t *h, const MotionState *s, const char *src) {
+    if (!rt_knob("PAD_LOG", "0")) return;
+    static PlatMutex lk = PLAT_MUTEX_INIT;
+    static struct { uint32_t h, reads; const char *src; MotionState last; } t[8];
+    static unsigned n;
+    static uint64_t next;
+    uint64_t now = kern_now_ns();
+    plat_mutex_lock(&lk);
+    unsigned i = 0;
+    for (; i < n && t[i].h != *h; i++) {}
+    if (i == n && n < 8) t[n++].h = *h;
+    if (i < n) t[i].reads++, t[i].src = src, t[i].last = s[0];
+    if (now >= next) {
+        next = now + 2000000000ull;
+        for (unsigned k = 0; k < n; k++) {
+            const MotionState *m = &t[k].last;
+            if (t[k].reads)
+                rt_log("hid: six-axis %#x: %u reads (%s), sample %lld, y axis %.2f %.2f %.2f, acc %.2f %.2f %.2f",
+                       t[k].h, t[k].reads, t[k].src, (long long)m->sampling, m->dir[3], m->dir[4], m->dir[5], m->acc[0],
+                       m->acc[1], m->acc[2]);
+            t[k].reads = 0;
+        }
+    }
+    plat_mutex_unlock(&lk);
+}
+
 static int six_fill(MotionState *s, int max, const uint32_t *h, const char *fn) {
     if (max <= 0) return 0;
     if (!s) rt_fatal("nn::hid::detail::%s: null output", fn);
+    int js = native_side(need_handle(h, fn)), jn = js >= 0 ? native_fill(js, s, max) : 0;
+    if (jn) {   // a real Joy-Con: its own sensor
+        static volatile int32_t first_native[2];
+        once(&first_native[js], "hid: six-axis read from the native Joy-Con (handle %#x)", *h);
+        six_trace(h, s, js ? "native right" : "native left");
+        return max;
+    }
+    if (leg_fill(s, max, h)) {
+        six_trace(h, s, "emulated leg");
+        return max;
+    }
     int live = six_axis_ours(h, fn) && six_running && input_motion_enabled();
     int n = live ? motion_read(motion_global(), s, max, kern_now_ns()) : 0;
     if (!n) {
-        static const MotionState rest = {.acc = {0, 0, -1}, .dir = {1, 0, 0, 0, 1, 0, 0, 0, 1}};
-        for (int i = 0; i < max; i++) s[i] = rest;
+        pose_ring(s, max);   // the right stick turns the ring (pose_ring)
     } else
         for (int i = n; i < max; i++) s[i] = s[n - 1];
     static volatile int32_t first_rest, first_live;
     if (!n && six_running) once(&first_rest, "hid: six-axis read with no motion samples: at rest (%u states)", (uint32_t)max);
     if (n) once(&first_live, "hid: first six-axis read with live motion (%u samples)", (uint32_t)n);
+    six_trace(h, s, n ? "gamepad" : "emulated ring");
     return max;
+}
+
+// A native Joy-Con's samples (joycon.c), newest first, max of them. Once it has sent any, a read always gets its
+// samples: a gap in its reports repeats the last ones rather than handing the read to the emulated body, whose
+// sampling numbers count on another scale. The game keeps only samples newer than the last it saw, so one emulated
+// read would hide every real sample after it, and its leg strap step needs 100 frames in a row upright
+// (main+0xfca50). The numbers are the fusion's count moved onto the emulation's (host time in 5 ms steps) at the
+// first sample, so they continue from any emulated ones the game saw before. 0 before the first sample.
+static int native_fill(int side, MotionState *s, int max) {
+    enum { KEEP = 32 };
+    static PlatMutex lk = PLAT_MUTEX_INIT;
+    static MotionState last[2][KEEP];
+    static int have[2];
+    static int64_t base[2];
+    MotionState fresh[KEEP];
+    int n = joycon_motion(side, fresh, max < KEEP ? max : KEEP, kern_now_ns());
+    plat_mutex_lock(&lk);
+    if (n) {
+        if (!base[side]) base[side] = (int64_t)(kern_now_ns() / POSE_DT_NS) + 1 - fresh[0].sampling;
+        // After a reconnect the numbers go on from the last ones given, never back.
+        if (have[side] && fresh[0].sampling + base[side] <= last[side][0].sampling)
+            base[side] = last[side][0].sampling + 1 - fresh[0].sampling;
+        __atomic_store_n(&native_had[side], 1, __ATOMIC_RELAXED);
+        for (int i = 0; i < n; i++) fresh[i].sampling += base[side];
+        memcpy(last[side], fresh, (size_t)n * sizeof *fresh);
+        have[side] = n;
+    }
+    n = have[side];
+    for (int i = 0; i < max && n; i++) s[i] = last[side][i < n ? i : n - 1];
+    plat_mutex_unlock(&lk);
+    return n;
+}
+
+// bool IsSixAxisSensorAtRest(const SixAxisSensorHandle &): the controller lies still. Ring Fit Adventure's Ring-Con
+// calibration ("Place the Ring-Con on a flat surface", main+0x109b30, bit 1 of its state word) waits for the ring's
+// Joy-Con to be at rest before it measures the ring's zero. A sensor without live motion is at rest while the
+// right stick's turn of the ring has stopped (pose_ring); a live one is while its last samples turn slower than about 3.6 degrees a
+// second and feel close to 1 G.
+static void ov_six_at_rest(Cpu *c) {
+    const uint32_t *h = need_handle(arg_p(c, 0), "IsSixAxisSensorAtRest");
+    MotionState s[8];
+    int js = native_side(h);
+    int n = js >= 0 ? joycon_motion(js, s, 8, kern_now_ns())
+          : six_axis_ours(h, "IsSixAxisSensorAtRest") && six_running && input_motion_enabled()
+                ? motion_read(motion_global(), s, 8, kern_now_ns()) : 0;
+    int rest = n ? 1 : ring_at_rest();
+    for (int i = 0; i < n && rest; i++) {
+        float g = s[i].gyro[0] * s[i].gyro[0] + s[i].gyro[1] * s[i].gyro[1] + s[i].gyro[2] * s[i].gyro[2];
+        float a = s[i].acc[0] * s[i].acc[0] + s[i].acc[1] * s[i].acc[1] + s[i].acc[2] * s[i].acc[2];
+        rest = g < 0.01f * 0.01f && a > 0.81f && a < 1.21f;   // revolutions/s and G, squared
+    }
+    ret_x(c, (uint64_t)rest);
 }
 
 // Result detail::GetSixAxisSensorStates(int *count, SixAxisSensorState *out, int max, const SixAxisSensorHandle &)
@@ -535,8 +967,40 @@ static void ov_debug_pad_state(Cpu *c) {
     memset(out, 0, 0x20);
 }
 
-// NpadJoyAssignmentMode GetNpadJoyAssignment(const uint32_t &): Dual (0), a pair of Joy-Cons as one controller
-static void ov_joy_assignment(Cpu *c) { ret_x(c, 0); }
+// NpadJoyAssignmentMode GetNpadJoyAssignment(const uint32_t &): Dual (0) for a pair of Joy-Cons as one controller,
+// Single (1) once the game has set the pad to one Joy-Con, and for the left Joy-Con's id until the game sets it dual.
+static void ov_joy_assignment(Cpu *c) {
+    uint32_t id = *(const uint32_t *)arg_p(c, 0);
+    plat_mutex_lock_shared(&lock);
+    int left = id == LEFT_PAD_ID && left_pad_on() && !__atomic_load_n(&left_dual, __ATOMIC_RELAXED);
+    plat_mutex_unlock_shared(&lock);
+    ret_x(c, left || (id == pad_id() && __atomic_load_n(&joy_single_style, __ATOMIC_RELAXED)) ? 1 : 0);
+}
+
+// void SetNpadJoyAssignmentModeSingle(const uint32_t &id, NpadJoyDeviceType type): the pad becomes one Joy-Con, Left
+// (0) or Right (1). Ring Fit Adventure asks for the right one: the Ring-Con sits on its rail.
+static void ov_joy_single(Cpu *c) {
+    uint32_t id = *(const uint32_t *)arg_p(c, 0);
+    uint32_t style = arg_x(c, 1) == 0 ? STYLE_JOY_LEFT : STYLE_JOY_RIGHT;
+    if (rt_knob("PAD_LOG", "0")) rt_log("hid: SetNpadJoyAssignmentModeSingle(%#x, %s)", id, arg_x(c, 1) ? "Right" : "Left");
+    if (id == LEFT_PAD_ID && style == STYLE_JOY_LEFT) __atomic_store_n(&left_dual, 0, __ATOMIC_RELAXED);
+    if (id != pad_id()) return;
+    if (__atomic_exchange_n(&joy_single_style, style, __ATOMIC_RELAXED) != style)
+        rt_log("hid: the game made the controller a single %s", style_name(style));
+}
+
+// void SetNpadJoyAssignmentModeDual(const uint32_t &id): the pad is a pair again
+static void ov_joy_dual(Cpu *c) {
+    uint32_t id = *(const uint32_t *)arg_p(c, 0);
+    if (id == LEFT_PAD_ID && !__atomic_exchange_n(&left_dual, 1, __ATOMIC_RELAXED))
+        rt_log("hid: the game set the left Joy-Con's controller (%#x) to dual", id);
+    if (id != pad_id()) return;
+    if (__atomic_exchange_n(&joy_single_style, 0, __ATOMIC_RELAXED))
+        rt_log("hid: the game made the controller a Joy-Con pair again");
+}
+
+// void SwapNpadAssignment(const uint32_t &a, const uint32_t &b): there is one controller, nothing to swap
+static void ov_joy_swap(Cpu *c) { (void)c; }
 
 // Result GetNpadControllerColor(NpadControllerColor *out, const uint32_t &): {u32 main, u32 sub} as RGBA8; a grey
 // controller with black buttons
@@ -556,16 +1020,16 @@ HOST_OVERRIDE("_ZN2nn3hid16GetDebugPadStateEPNS0_13DebugPadStateE", ov_debug_pad
 HOST_OVERRIDE("_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE", ov_six_start);
 HOST_OVERRIDE("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE",
               ov_six_states_public);
-HOST_OVERRIDE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", ov_hid_zero);   // bool: moving
+HOST_OVERRIDE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", ov_six_at_rest);
 HOST_OVERRIDE("_ZN2nn3hid25GetGyroscopeZeroDriftModeERKNS0_19SixAxisSensorHandleE", ov_hid_zero);   // Loose
 HOST_OVERRIDE("_ZN2nn3hid25SetGyroscopeZeroDriftModeERKNS0_19SixAxisSensorHandleERKNS0_22GyroscopeZeroDriftModeE",
               ov_hid_none);
 HOST_OVERRIDE("_ZN2nn3hid25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE", ov_vib_init);
 HOST_OVERRIDE("_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE", ov_vib_send);
 HOST_OVERRIDE("_ZN2nn3hid20GetNpadJoyAssignmentERKj", ov_joy_assignment);
-HOST_OVERRIDE("_ZN2nn3hid28SetNpadJoyAssignmentModeDualERKj", ov_hid_none);
-HOST_OVERRIDE("_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKjNS0_17NpadJoyDeviceTypeE", ov_hid_none);
-HOST_OVERRIDE("_ZN2nn3hid18SwapNpadAssignmentERKjS2_", ov_hid_none);
+HOST_OVERRIDE("_ZN2nn3hid28SetNpadJoyAssignmentModeDualERKj", ov_joy_dual);
+HOST_OVERRIDE("_ZN2nn3hid30SetNpadJoyAssignmentModeSingleERKjNS0_17NpadJoyDeviceTypeE", ov_joy_single);
+HOST_OVERRIDE("_ZN2nn3hid18SwapNpadAssignmentERKjS2_", ov_joy_swap);
 HOST_OVERRIDE("_ZN2nn3hid22GetNpadControllerColorEPNS0_19NpadControllerColorERKj", ov_controller_color);
 HOST_OVERRIDE("_ZN2nn3hid30SetNpadCaptureButtonAssignmentENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEENS2_ILi64ENS0_"
               "10NpadButtonEEE", ov_hid_none);

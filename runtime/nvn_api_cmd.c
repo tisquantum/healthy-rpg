@@ -913,10 +913,23 @@ static void set_viewports(cmd_t *o, int first, int n, const float *v) {
     for (int i = 0; i < n; i++) memcpy(r->v[i], v + 4 * i, 16);
 }
 // void nvnCommandBufferSetViewports(NVNcommandBuffer *cmd, int first, int n, const float *xywh)
-NVN_API(nvnCommandBufferSetViewports) { set_viewports(cmd_of(c), (int)arg_x(c, 1), (int)arg_x(c, 2), arg_p(c, 3)); }
+static void vp_probe(Cpu *c, const float *v) {   // probe: who sets a 1920x1080 viewport
+    if (!rt_knob("RES_PROBE", "0") || v[2] != 1920.0f || v[3] != 1080.0f) return;
+    static uint64_t seen[16];
+    static unsigned n;
+    uint64_t lr = c->x[30];
+    for (unsigned i = 0; i < n; i++)
+        if (seen[i] == lr) return;
+    if (n < 16) seen[n++] = lr, rt_log("res probe: viewport %gx%g at %g,%g set from lr %#llx", v[2], v[3], v[0], v[1], (unsigned long long)lr);
+}
+NVN_API(nvnCommandBufferSetViewports) {
+    if ((int)arg_x(c, 2) > 0) vp_probe(c, arg_p(c, 3));
+    set_viewports(cmd_of(c), (int)arg_x(c, 1), (int)arg_x(c, 2), arg_p(c, 3));
+}
 // void nvnCommandBufferSetViewport(NVNcommandBuffer *cmd, int x, int y, int w, int h)
 NVN_API(nvnCommandBufferSetViewport) {
     float v[4] = {(float)(int)arg_x(c, 1), (float)(int)arg_x(c, 2), (float)(int)arg_x(c, 3), (float)(int)arg_x(c, 4)};
+    vp_probe(c, v);
     set_viewports(cmd_of(c), 0, 1, v);
 }
 static void set_scissor(cmd_t *o, int x, int y, int w, int h) { *REC(o, OP_SCISSOR, p_scissor) = (p_scissor){x, y, w, h}; }

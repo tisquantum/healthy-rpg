@@ -492,6 +492,14 @@ int probe_cfg(void) {
               input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_EAST] = 1}, PAD_LAYOUT_XBOX) == 1ull << B_B &&
               input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_SOUTH] = 1}, PAD_LAYOUT_NINTENDO) == 1ull << B_B,
           "bind: pad:default keeps each layout's own button");
+    memset(dn, 0, sizeof dn);
+    dn[KEY_J] = 1;
+    CHECK(input_map_bind("A", "j, space") == 1 && input_map_buttons(dn) == (1ull << B_A | 1ull << B_B) &&
+              input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_SOUTH] = 1}, PAD_LAYOUT_XBOX) == 1ull << B_A,
+          "bind: bare key names set the keyboard and keep the gamepad's button");
+    CHECK(input_map_bind("A", "j, pad:north") == 1 &&
+              input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_SOUTH] = 1}, PAD_LAYOUT_XBOX) == 0,
+          "bind: a pad entry beside a bare key name replaces the gamepad's button");
     input_map_reset();
     InputMap mp = input_map;
     char line[256];

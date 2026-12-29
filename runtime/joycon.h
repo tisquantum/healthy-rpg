@@ -41,3 +41,6 @@ int joycon_ir_samples(uint64_t after, JoyconIrSample *out, int max);   // frames
 uint64_t joycon_ir_latest(void);   // the newest frame's sequence number, 0 before the first
 // The ring's flex as the emulated ring takes it: -1 a full pull to 1 a full squeeze, 0 at rest. 0 when no ring.
 float joycon_ring_force(void);
+// ringfit.exe --joycon-status: finds and reads the Joy-Cons and the Ring-Con as the game does and prints one line about
+// them ten times a second or more often, for the launcher's picture (launcher/ringview.py). Returns when stdin closes.
+int joycon_status_main(void);

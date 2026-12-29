@@ -120,6 +120,7 @@ The tab writes one `ringfit.ini` line per Switch button or stick direction: `bin
 - An entry is `pad:<name>` or `key:<name>`.
 - Pad names: `south east west north l r zl zr start back lstick rstick dpad_left dpad_up dpad_right dpad_down lpaddle1 rpaddle1 lpaddle2 rpaddle2 touchpad`. The paddles are the back buttons of an Xbox Elite, DualSense Edge or Steam Controller; `touchpad` is the touchpad click of a DualSense or DualShock 4.
 - Key names: `a` to `z`, `0` to `9`, `f2` to `f7`, `f9`, `f12`, `num0` to `num9`, `space tab enter backspace lshift rshift lctrl rctrl lalt capslock insert delete home end pageup pagedown up down left right`, `num_add num_sub num_mul num_div num_decimal`, `minus equals lbracket rbracket semicolon apostrophe comma period slash backslash grave`, `mouse_l mouse_r mouse_m mouse_x1 mouse_x2`.
+- A name alone is a key: `bind_a = e, space`. A line with such an entry keeps the controller's default button unless it names a `pad:` one. RecompLauncher and the launcher's *Key Bindings* tab write this form.
 - `key:default` and `pad:default` keep that part's defaults; `none` leaves the button unbound.
 
 A line replaces every default of that button, pad and keyboard, so list the keys you still want or use `key:default` or `pad:default`. Pad names are physical positions, so a line means the same in both layouts. Stick directions take keys only. Names are case-insensitive, and an invalid entry logs one `input: bind ...` line and is skipped. A changed line applies at once.

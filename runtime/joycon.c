@@ -90,6 +90,7 @@ typedef struct {
     // Shared.
     volatile int32_t running;                  // the device thread owns dev (the scanner leaves the side alone)
     volatile int32_t ready;                    // set up and reporting
+    volatile int32_t busy;                     // paired, but the last attempt to open it failed
     volatile uint64_t buttons;
     volatile int32_t sx, sy;
     PlatMutex rumble_lock;
@@ -1035,6 +1036,7 @@ static void scan_main(void *arg) {
                 int side = d->product_id == PRODUCT_LEFT ? JOYCON_LEFT : d->product_id == PRODUCT_RIGHT ? JOYCON_RIGHT : -1;
                 if (side < 0 || __atomic_load_n(&pads[side].running, __ATOMIC_ACQUIRE)) continue;
                 SDL_hid_device *h = SDL_hid_open_path(d->path);
+                __atomic_store_n(&pads[side].busy, !h, __ATOMIC_RELAXED);
                 if (!h) {
                     if (strcmp(failed[side], d->path)) {
                         snprintf(failed[side], sizeof failed[side], "%s", d->path);
@@ -1102,4 +1104,52 @@ float joycon_ring_force(void) {
     float f;
     memcpy(&f, &bits, sizeof f);
     return f;
+}
+
+// ---- the launcher's status lines
+
+static volatile int32_t status_end;
+
+// The launcher holds the other end of stdin: it closing, or the launcher going away, ends the run.
+static void status_wait_eof(void *arg) {
+    (void)arg;
+    char b[64];
+    while (fread(b, 1, sizeof b, stdin) > 0) {}
+    __atomic_store_n(&status_end, 1, __ATOMIC_RELEASE);
+}
+
+static const char *status_word(const JoyCon *j) {
+    return __atomic_load_n(&j->ready, __ATOMIC_ACQUIRE)     ? "ready"
+           : __atomic_load_n(&j->running, __ATOMIC_ACQUIRE) ? "connecting"
+           : __atomic_load_n(&j->busy, __ATOMIC_RELAXED)    ? "busy"
+                                                            : "none";
+}
+
+// One line: left= and right= none|busy|connecting|ready; ring= none|absent|on; flex= -1 a full pull to 1 a full squeeze;
+// tilt= how far the ring leans in degrees, clockwise as its holder sees it, from gravity on the right Joy-Con, 0 while
+// it lies flat; the buttons as npad bits in hex.
+int joycon_status_main(void) {
+    static const char *const ring_words[] = {"none", "absent", "on"};
+    if (!joycon_enabled()) {
+        printf("joycon off\n");
+        return 0;
+    }
+    joycon_init();
+    if (!plat_thread_spawn(status_wait_eof, NULL, "status-stdin", 0)) return 1;
+    while (!__atomic_load_n(&status_end, __ATOMIC_ACQUIRE)) {
+        uint64_t buttons[2] = {0, 0};
+        int32_t x, y;
+        for (int side = 0; side < 2; side++) joycon_pad(side, &buttons[side], &x, &y);
+        MotionState m;
+        double tilt = 0;
+        if (joycon_motion(JOYCON_RIGHT, &m, 1, kern_now_ns()) > 0 && hypot(m.acc[0], m.acc[1]) > 0.35)
+            tilt = atan2(m.acc[0], -m.acc[1]) * 180 / M_PI;
+        int n = printf("joycon left=%s right=%s ring=%s flex=%.3f tilt=%.1f lbuttons=%llx rbuttons=%llx\n",
+                       status_word(&pads[JOYCON_LEFT]), status_word(&pads[JOYCON_RIGHT]),
+                       ring_words[joycon_ring_state()], joycon_ring_force(), tilt, (unsigned long long)buttons[0],
+                       (unsigned long long)buttons[1]);
+        if (n < 0) break;
+        plat_sleep_ms(50);
+    }
+    return 0;
 }

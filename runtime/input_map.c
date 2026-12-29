@@ -124,7 +124,7 @@ int input_map_bind(const char *button, const char *list) {
         if (!strcasecmp(action_names[a], button)) action = a;
     if (action < 0) { rt_log("input: bind: unknown button '%s'", button); return 0; }
     uint8_t keys[INPUT_BINDING_MAX], pads[INPUT_PAD_BINDING_MAX];
-    int nk = 0, np = 0, none = 0, key_def = 0, pad_def = 0, bad = 0;
+    int nk = 0, np = 0, none = 0, key_def = 0, pad_def = 0, bad = 0, bare = 0;
     char buf[256];
     snprintf(buf, sizeof buf, "%s", list);
     for (char *save = NULL, *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
@@ -141,13 +141,17 @@ int input_map_bind(const char *button, const char *list) {
             int k = input_key_id(name);
             if (!strcasecmp(name, "default")) key_def = ok = 1;
             else if (k && nk < INPUT_BINDING_MAX) keys[nk++] = (uint8_t)k, ok = 1;
+        } else {   // a bare key name: the keyboard only, so the gamepad's buttons stay unless the line names some
+            int k = input_key_id(tok);
+            if (k && nk < INPUT_BINDING_MAX) keys[nk++] = (uint8_t)k, bare = ok = 1;
         }
         if (!ok) {
             bad++;
-            rt_log("input: bind %s: ignoring '%s' (expected pad:<name> or key:<name>; stick directions and SHAKE take keys only)",
+            rt_log("input: bind %s: ignoring '%s' (expected pad:<name>, key:<name> or a key's name; stick directions and SHAKE take keys only)",
                    button, tok);
         }
     }
+    if (bare && !np) pad_def = 1;
     if (!nk && !np && !none && !key_def && !pad_def) {
         if (bad) rt_log("input: bind %s: no valid entry, keeping the defaults", button);
         return 0;

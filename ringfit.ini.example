@@ -216,6 +216,9 @@
 # laptop, 2560x1080 on a 21:9 monitor), so the picture fills the screen without black bars, with prompts = xbox or pc
 # too (on an install by an older setup, which built the Xbox prompts for 16:9 only, prompts = xbox keeps 1920x1080).
 # output_res = 1920x1080
+# 1: the game draws at output_res. 0, the default: it draws at its own 1920x1080, which is scaled to the window. The
+# launcher sets it with the resolution. Read at start.
+# patch_output = 0
 # HUD width on a game resolution wider than 16:9: full, the default, puts the HUD at the screen's left and right edges;
 # 21:9 keeps it within the middle 21:9 of the screen and 16:9 within the middle 16:9 (the game's own HUD), so the
 # corners of a 32:9 screen stay clear. A cap not narrower than the screen is the same as full, and a 16:9 or taller
@@ -402,6 +405,15 @@
 # audio_device = default
 
 [input]
+# The Ring-Con and the Joy-Cons (docs/controls.md, "Joy-Cons and the Ring-Con"). All are read at start.
+# joycon: 1 reads Joy-Cons paired over Bluetooth directly, the right one with the ring on its rail and the left one as
+# the leg strap; 0 leaves them to SDL as ordinary gamepads. ringcon: 0 takes the ring off the rail. ringcon_invert: 1
+# swaps squeeze and pull. ir: 0 tells the game there is no heart-rate camera. joycon_log: 1 logs their setup and readings.
+# joycon = 1
+# ringcon = 1
+# ringcon_invert = 0
+# ir = 1
+# joycon_log = 0
 # Gamepad motion controls (0 = off) and vibration (0 = off).
 # motion = 1
 # Gyro bias calibration (1 = on): the Controls tab's "Calibrate gyro" row measures the controller's resting drift over
@@ -523,7 +535,8 @@
 # Remap buttons: the Controls tab of the settings menu (F1) writes these lines. One line per Switch button or stick
 # direction: bind_<A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LCLICK RCLICK> or bind_<LSTICK RSTICK>_<LEFT UP RIGHT
 # DOWN>, or bind_SHAKE (G: shakes the right stick, which detaches a fused part from what Ultrahand holds) = comma
-# separated pad:<name> and key:<name> entries, key:default / pad:default for that part's defaults, or none.
+# separated pad:<name> and key:<name> entries, key:default / pad:default for that part's defaults, or none. A name alone
+# is a key, and a line with one keeps the controller's button: bind_A = e, space.
 # A line replaces that button's defaults (pad and keyboard); buttons without a line keep them. Stick directions and
 # SHAKE take keys only. Invalid entries are logged and skipped. Changes while the game runs take effect at once.
 #   pad names: south east west north l r zl zr start back lstick rstick dpad_left dpad_up dpad_right dpad_down

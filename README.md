@@ -17,7 +17,7 @@ The port grew out of a *Tears of the Kingdom* recompilation. The lifter, the hos
 
 Early development: the game is playable on Windows, but visual bugs and crashes are still expected. Only game version **1.2.0** (title `01002FF008C24000`, update `01002FF008C24800`) is supported; its patch set is `recomp/patches-rfa120.txt`.
 
-Releases are on the [releases page](https://github.com/tisquantum/healthy-rpg/releases). A release brings its own compiler and builds the game from your copy ([Playing](#playing)); it contains nothing of the game.
+The project lives on [Radicle](https://radicle.network/nodes/oak.radicle.garden/rad%3Az4FRkA5XddnK9joFuV57c6Akua4po) (`rad clone rad:z4FRkA5XddnK9joFuV57c6Akua4po`). A release brings its own compiler and builds the game from your copy ([Playing](#playing)); it contains nothing of the game.
 
 Report problems as issues, following [CONTRIBUTING.md](CONTRIBUTING.md).
 

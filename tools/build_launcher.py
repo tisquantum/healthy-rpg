@@ -33,6 +33,7 @@ def main():
     cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--windowed', '--name', NAME,
            '--distpath', str(out), '--workpath', str(work), '--specpath', str(work),
            '--paths', str(ROOT), '--add-data', f'{ROOT / "ringfit.ini.example"};.',
+           '--icon', str(ROOT / 'runtime' / 'ringfit.ico'), '--add-data', f'{ROOT / "runtime" / "ringfit.ico"};.',
            str(ROOT / 'launcher' / 'start.py')]
     subprocess.run(cmd, check=True, cwd=ROOT)
     exe = out / f'{NAME}.exe'

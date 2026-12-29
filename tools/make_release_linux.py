@@ -1,14 +1,14 @@
-"""Assemble the Linux release folder of docs/installer.md ("Linux release") and pack it as an AppImage.
+"""Assemble the Linux release folder and pack it as the AppImage players download.
 
-    .venv/bin/python tools/make_release_linux.py --out build/release/TotK-Setup-linux \\
-        [--appimage build/release/TotK-Setup-x86_64.AppImage]
-    .venv/bin/python tools/make_release_linux.py --out build/release/TotK-Setup-linux --prove
+    .venv/bin/python tools/make_release_linux.py --out build/release/HealthyRPG-linux \\
+        [--appimage build/release/HealthyRPG-0.2.0-linux-x86_64.AppImage]
+    .venv/bin/python tools/make_release_linux.py --out build/release/HealthyRPG-linux --prove
 
 The same model as the Windows release (tools/make_release.py, whose download cache, unpacking and checks this reuses): the
-folder carries the setup and a toolchain, never game code; the player's machine builds the game. Everything that runs on
+folder carries the launcher and a toolchain, never game code; the player's machine builds the game. Everything that runs on
 the player's machine is built against the Steam Runtime 3 "sniper" SDK sysroot (glibc 2.31), so the AppImage and the
 game it builds run on SteamOS and on any distribution at least as new. Needs network access on the first run, make,
-the .NET 10 SDK and Python 3.12+ with Pillow (.venv). The folder holds:
+the .NET 10 SDK and Python 3.12+. The folder holds:
 
     python/    python-build-standalone 3.14 (with tkinter) + the packages of tools/requirements-installer.txt; a .pth
                file puts the folder, tools/ and recomp/ on sys.path
@@ -17,16 +17,17 @@ the .NET 10 SDK and Python 3.12+ with Pillow (.venv). The folder holds:
     runtime/   libringfitrt.a and libringfitrt-v2.a (build_game.py --make-runtime-lib --sysroot, x86-64-v3 and v2), the
                runtime headers, the INSTALL_SIDE sources of build_game.py (compiled per install), ringfit.png (the window icon),
                deps/ (Vulkan headers 1.4.363, VMA, zstd built static; SDL3, Opus and libvpx come from the sysroot)
-    bin/       ringfit_xlate (+ .id), hactool, ninja, libSDL3.so.0 (the sysroot's; the game finds it beside itself)
-    recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, ringfit.ini.example, VERSION
-    AppRun, ringfit-setup.desktop, ringfit-setup.png   the AppImage entry: python/bin/python3 -m installer.gui
+    bin/       ringfit_xlate (+ .id), ninja, libSDL3.so.0 (the sysroot's; the game finds it beside itself)
+    recomp/, tools/, launcher/, installer/, licenses/, THIRD_PARTY_NOTICES.md, ringfit.ini.example, VERSION,
+    recomplauncher.json (read from the AppImage's root by RecompLauncher, docs/recomplauncher.md)
+    AppRun, healthyrpg.desktop, healthyrpg.png   the AppImage entry: python/bin/python3 -m launcher
 
 --appimage packs the folder with appimagetool and the static type-2 runtime (no libfuse2 on the host). --prove compiles
 the generated C and links build/release-linux-check/ringfit with the folder's tools only, then runs the probes beside it.
-Like tools/make_release.py, both need one game version extracted and lifted first (generated/v121, else v143).
+Like tools/make_release.py, both need the game extracted and lifted first (generated/rfa120).
 
 The folder contains nothing derived from the game: check_content runs over it before the script finishes, then the
-folder's own python runs a check-only installer pass and the window's --selftest.
+folder's own python runs the setup without a game file and, where there is a display, the window's --selftest.
 """
 import argparse
 import os
@@ -192,10 +193,6 @@ def build_bin(out, llvm, sysroot):
     zip_dir = mr.unpack('ninja-linux')
     shutil.copy2(zip_dir / 'ninja', b / 'ninja')
     (b / 'ninja').chmod(0o755)
-    hac = WORK / 'hactool-linux'
-    run([sys.executable, ROOT / 'tools' / 'build_hactool.py', '--src', WORK / 'hactool-src', '--out', hac,
-         '--cc', sysroot_cc(llvm, sysroot)])
-    shutil.copy2(hac / 'hactool', b / 'hactool')
     xl = WORK / 'xlate-linux'
     run([sys.executable, ROOT / 'tools' / 'build_xlate.py', '--out', xl, '--llvm', llvm, '--sysroot', sysroot])
     shutil.copy2(xl / 'ringfit_xlate', b / 'ringfit_xlate')
@@ -223,10 +220,7 @@ def runtime_lib(out, llvm, sysroot):
             shutil.copy2(p, rt / p.relative_to(ROOT / 'runtime'))
     for name in build_game.INSTALL_SIDE:
         shutil.copy2(ROOT / 'runtime' / name, rt / name)
-    from PIL import Image   # Tk loads no .ico off Windows: the window and the AppImage take a PNG
-    with Image.open(ROOT / 'runtime' / 'ringfit.ico') as ico:
-        ico.size = max(ico.ico.sizes())
-        ico.convert('RGBA').save(rt / 'ringfit.png')
+    shutil.copy2(ROOT / 'docs' / 'images' / 'icon.png', rt / 'ringfit.png')   # Tk loads no .ico off Windows
     return build
 
 
@@ -409,7 +403,6 @@ def collect_licenses(out, sysroot):
         (out / 'python' / 'lib' / f'python{sys_version(out)}' / 'LICENSE.txt', 'python-LICENSE.txt'),
         (ROOT / 'runtime' / 'shaders' / 'ffx' / 'LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt'),
         (ROOT / 'runtime' / 'third_party' / 'FidelityFX' / 'LICENSE.txt', 'FidelityFX-SDK-LICENSE.txt'),
-        (WORK / 'hactool-linux' / 'LICENSE', 'hactool-LICENSE.txt'),
         (MAIN_ROOT / 'refs' / 'MacNativeGames' / 'LICENSE', 'MacNativeGames-LICENSE.txt'),
     ]
     for src, name in pairs:
@@ -426,33 +419,34 @@ def sys_version(out):
 
 
 APPRUN = '''#!/bin/sh
-# The AppImage entry: the setup window, run by the bundled Python from the read-only mount (no bytecode written there).
+# The AppImage entry: the launcher with its arguments, run by the bundled Python. It writes nothing beside itself (no
+# bytecode): the AppImage's mount is read-only.
 HERE="$(dirname "$(readlink -f "$0")")"
 export PYTHONDONTWRITEBYTECODE=1
-# Ignore ~/.local/lib/pythonX.Y/site-packages: a user-installed package such as PyPI's `installer` would shadow ours
+# Ignore ~/.local/lib/pythonX.Y/site-packages: a user-installed package named like ours would shadow it
 export PYTHONNOUSERSITE=1
 export TCL_LIBRARY="$HERE/python/lib/tcl9.0"
 export TK_LIBRARY="$HERE/python/lib/tk9.0"
-exec "$HERE/python/bin/python3" -m installer.gui "$@"
+exec "$HERE/python/bin/python3" -m launcher "$@"
 '''
 
 DESKTOP = '''[Desktop Entry]
 Type=Application
-Name=Ring Fit Recomp Setup
-Comment=Builds Tears of the Kingdom for this PC from your own game files
+Name=Healthy RPG Adventure
+Comment=Builds and plays Ring Fit Adventure from your own copy
 Exec=AppRun
-Icon=ringfit-setup
+Icon=healthyrpg
 Categories=Game;
 Terminal=false
 '''
 
 
 def build_entry(out):
-    (out / 'AppRun').write_text(APPRUN, encoding='utf-8')
+    (out / 'AppRun').write_text(APPRUN, encoding='utf-8', newline='\n')
     (out / 'AppRun').chmod(0o755)
-    (out / 'ringfit-setup.desktop').write_text(DESKTOP, encoding='utf-8')
-    shutil.copy2(out / 'runtime' / 'ringfit.png', out / 'ringfit-setup.png')
-    (out / '.DirIcon').symlink_to('ringfit-setup.png')
+    (out / 'healthyrpg.desktop').write_text(DESKTOP, encoding='utf-8', newline='\n')
+    shutil.copy2(out / 'runtime' / 'ringfit.png', out / 'healthyrpg.png')
+    (out / '.DirIcon').symlink_to('healthyrpg.png')
 
 
 def write_appimage(out, path):
@@ -497,35 +491,28 @@ def check_glibc(out):
 
 
 def check_bundle(out):
-    """The folder's own python runs the installer without game files and the window's selftest."""
-    import json
+    """AppRun without a game file: the setup says what it needs and fails. With a display, the window builds every tab
+    and draws Cyrillic."""
     chk = CHECK / 'bundle'
     shutil.rmtree(chk, ignore_errors=True)
-    py = out / 'python' / 'bin' / 'python3'
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
-    r = subprocess.run([str(py), '-m', 'installer', '--lang', 'en-US', '--dest', str(chk / 'install'), '--temp',
-                        str(chk / 'temp'), '--root', str(out)], cwd='/', env=env, capture_output=True, text=True,
-                       timeout=600)
-    events = [json.loads(line) for line in r.stdout.splitlines() if line.startswith('{')]
-    errors = [e['id'] for e in events if e['type'] == 'error']
-    started = any(e['type'] == 'start' and e.get('release') == (out / 'VERSION').read_text().strip() for e in events)
-    steps = [e['phase'] for e in events if e['type'] == 'progress']
-    if errors != ['check.inputs_needed'] or not started or 'inputs' not in steps:
-        sys.exit(f'bundle check: exit {r.returncode}, errors {errors}, release read {started}\n{r.stdout[-2000:]}\n'
-                 f'{r.stderr[-2000:]}')
-    print(f'bundle check: the installer ran the host check from the folder and stopped at the game files '
-          f'(exit {r.returncode})')
-    run([py, '-c', 'import tkinter as tk; from tkinter import font; '
-         'root = tk.Tk(); root.withdraw(); '
-         'fonts = [font.nametofont("TkDefaultFont"), font.Font(family="DejaVu Sans"), '
-         'font.Font(family="DejaVu Sans Mono")]; '
-         'missing = [(f.actual("family"), c) for f in fonts for c in "УстановкаЁёЙй" if f.measure(c) <= 0]; '
+    env = dict(os.environ, RECOMPLAUNCHER_DATA=str(chk))
+    r = subprocess.run([str(out / 'AppRun'), '--prepare'], cwd='/', env=env, capture_output=True, text=True, timeout=300)
+    last = (r.stdout.strip().splitlines() or [''])[-1]
+    if r.returncode != 1 or not last.startswith('Your copy of the game is needed'):
+        sys.exit(f'bundle check: --prepare exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
+    print('bundle check: the setup ran from the folder and stopped at the missing game file')
+    if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        print('bundle check: NO DISPLAY, the window was not tried (run under xvfb-run)')
+        return
+    env.update(PYTHONDONTWRITEBYTECODE='1')
+    run([out / 'python' / 'bin' / 'python3', '-c', 'import tkinter as tk; from tkinter import font; '
+         'root = tk.Tk(); root.withdraw(); f = font.Font(family="DejaVu Sans"); '
+         'missing = [c for c in "УстановкаЁёЙй" if f.measure(c) <= 0]; '
          'root.destroy(); assert not missing, f"Cyrillic glyphs missing: {missing}"'], cwd='/', env=env)
-    r = subprocess.run([str(py), '-m', 'installer.gui', '--selftest', '--root', str(out)], cwd='/', env=env,
-                       capture_output=True, text=True, timeout=300)
-    if r.returncode:
+    r = subprocess.run([str(out / 'AppRun'), '--selftest'], cwd='/', env=env, capture_output=True, text=True, timeout=300)
+    if r.returncode or 'selftest ok' not in r.stdout:
         sys.exit(f'bundle check: window selftest exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
-    print('bundle check: the window built every screen in every language and closed')
+    print('bundle check: the window built every tab and closed')
 
 
 def prove(out, cpu='v3'):

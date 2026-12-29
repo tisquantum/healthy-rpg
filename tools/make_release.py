@@ -1,11 +1,15 @@
-"""Assemble the release folder of docs/installer.md ("Release layout") from pinned downloads.
+"""Assemble the Windows release folder, and the zip players download, from pinned downloads.
 
-    .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/TotK-Setup [--zip build/release/TotK-Setup.zip]
-    .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/TotK-Setup --prove
+    .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/HealthyRPG --zip build/release/HealthyRPG-0.2.0-windows-x64.zip
+    .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/HealthyRPG --prove
 
 Needs Python 3.14 (tarfile reads the MSYS2 .zst packages), uv on PATH and network access on the first run. Downloads are
-cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismatch stops the build. The folder holds:
+cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismatch stops the build. The folder holds
+everything a player's PC needs to build the game from their own copy, and nothing of the game:
 
+    HealthyRPG-Launcher.exe  launcher/stub.c built with llvm/: runs python/ with launcher/ (settings, the setup window,
+               --prepare and --play)
+    recomplauncher.json  how RecompLauncher sets the port up and starts it (docs/recomplauncher.md)
     python/    python.org embeddable 3.14.9 + the packages of tools/requirements-installer.txt + tkinter (the Tcl/Tk 9.0
                files come out of the python.org installer's own component MSI, unpacked with msiexec /a and expand.exe;
                the installer is never run)
@@ -13,29 +17,22 @@ cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismat
     runtime/   libringfitrt.a and libringfitrt-v2.a (build_game.py --make-runtime-lib with llvm/, x86-64-v3 and v2), the
                runtime headers, the INSTALL_SIDE sources of build_game.py (compiled per install), deps/ (headers and import
                libraries of SDL3, Opus, libvpx, Vulkan and VMA)
-    bin/       ringfit_xlate.exe (+ .id), hactool.exe, SDL3.dll (upstream), libopus-0.dll, ninja.exe
-    recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, ringfit.ini.example
-    data/pgo-<v>.profdata  build/pgo's execution profile of an update (tools/pgo.py) and its .json record: the
-               install compiles that update's code and the runtime libraries with it
-    VERSION    the repository's VERSION plus the commit, 0.1.0+973c626; the installer's release string
-    TotK-Setup.exe  installer/launcher/launcher.c built with llvm/ (-mwindows): starts python/pythonw.exe -m installer.gui
-               Everything else is the build kit the setup copies into the install folder (installer/layout.py KIT_ITEMS)
+    bin/       ringfit_xlate.exe (+ .id), SDL3.dll (upstream), libopus-0.dll, ninja.exe
+    recomp/, tools/, launcher/, installer/, licenses/, LICENSE, THIRD_PARTY_NOTICES.md, ringfit.ini.example
+    data/pgo-<v>.profdata  build/pgo's execution profile (tools/pgo.py) and its .json record, when there is one
+    VERSION    the repository's VERSION plus the commit, 0.1.0+973c626
 
 --prove compiles the generated C and links build/release-check/ringfit.exe with nothing but the folder's python/, llvm/,
 runtime/ and bin/ (PATH holds the Windows system directory and those), then runs the four probes there.
 
-Both need one game version extracted and lifted first (tools/extract.py, recomp/gen.py): generated/v121 or, without
-it, generated/v143, and for --prove its build/extracted/<version> (they are read, nothing is written to them). The
-runtime library reads only what both versions' layout.h share (MOD_MAIN_BASE; its module tables hold RT_MAX_MODULES, so an
-install's layout may add mod plugins), so either serves.
-
-A release also needs build/xlate built from the current sources (tools/build_xlate.py); the script stops first if not.
+Both need the game extracted and lifted first (tools/game_source.py, recomp/gen.py): generated/rfa120, and for --prove
+its build/extracted/rfa120 (they are read, nothing is written to them). A release also needs build/xlate built from the
+current sources (tools/build_xlate.py); the script stops first if not.
 
 The folder contains no code, data, text or assets of the game: check_content runs over it before the script finishes.
 The execution profiles name the lifted functions by their address (f_<address>) and hold branch counts and
-control-flow hashes of the generated C, nothing of the game's own bytes. Then the folder's own python runs a check-only
-installer pass (no game files: it must get through the release, toolchain and host checks and stop at the missing game
-files) and the window's --selftest.
+control-flow hashes of the generated C, nothing of the game's own bytes. Then the folder's own python runs the setup
+without a game file (it must stop at asking for one) and the launcher's --selftest.
 """
 import argparse
 import hashlib
@@ -57,20 +54,18 @@ import build_game  # noqa: E402
 import build_xlate  # noqa: E402
 import check_content  # noqa: E402
 import pgo  # noqa: E402
-import shader_list  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from installer.guilogic import UI_LANGUAGES  # noqa: E402
 MAIN_ROOT = (ROOT / 'build').resolve().parent   # build/, generated/, toolchain/ and refs/ are junctions in a worktree
 DL = MAIN_ROOT / 'toolchain' / 'release-dl'
 WORK = MAIN_ROOT / 'toolchain' / 'release-work'   # unpacked downloads
 PGO_DIR = MAIN_ROOT / 'build' / 'pgo'   # pgo-<version>.profdata + .json (tools/pgo.py merge)
 
+GAME = 'rfa120'   # the version tag of the one supported game version
+NAME = 'HealthyRPG-Launcher'
 MSYS2 = 'https://repo.msys2.org/mingw/ucrt64/'
 SDL_VERSION = '3.4.20'
 LLVM_VERSION = '20261020'
-MNG_COMMIT = 'b75be8cfa704df3701e86130c8ced268e79d6b11'   # MacNativeGames, the shader list (refs/MacNativeGames)
 # name: (url, sha256)
 PINS = {
     'python-embed': ('https://www.python.org/ftp/python/3.14.9/python-3.14.9-embed-amd64.zip',
@@ -119,9 +114,9 @@ LLVM_SKIP_SUFFIXES = {'.idl', '.tlb'}
 TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_content.py', 'check_isa.py', 'extract.py',
                'hostmem.py', 'make_romfs_patches.py', 'ncz.py', 'pack_shader_cache.py', 'prepare_shaders.py',
                'romfs_index.py', 'shader_census.py', 'shader_list.py', 'ultrawide_layout.py', 'cheats.py',
-               'exefs_patches.py', 'exefs_plugins.py']
+               'exefs_patches.py', 'exefs_plugins.py', 'game_source.py']
 TOOLS_DIRS = ['vendor/macnativegames', 'data']   # data/: expected hashes
-RUNTIME_SUFFIXES = {'.h', '.inc', '.ico'}   # .ico: the installer window icon
+RUNTIME_SUFFIXES = {'.h', '.inc', '.ico'}   # .ico: the launcher's window icon
 
 PROBES = ['--probe-kernel', '--probe-vkexec', '--probe-nvn-tex', '--probe-shader']
 
@@ -326,7 +321,6 @@ def build_bin(out):
     b.mkdir(parents=True, exist_ok=True)
     for f in ('ringfit_xlate.exe', 'ringfit_xlate.id'):
         shutil.copy2(MAIN_ROOT / 'build' / 'xlate' / f, b / f)
-    shutil.copy2(MAIN_ROOT / 'toolchain' / 'hactool' / 'hactool.exe', b / 'hactool.exe')
     dll = unpack('sdl3-dll') / 'SDL3.dll'
     if sha256_file(dll) != SDL3_DLL_SHA256:
         sys.exit(f'{dll}: not the pinned SDL3.dll')
@@ -369,7 +363,6 @@ def collect_licenses(out):
         (unpack('zstd') / 'ucrt64' / 'share' / 'licenses' / 'zstd' / 'LICENSE', 'zstd-LICENSE.txt'),
         (ROOT / 'runtime' / 'shaders' / 'ffx' / 'LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt'),
         (ROOT / 'runtime' / 'third_party' / 'FidelityFX' / 'LICENSE.txt', 'FidelityFX-SDK-LICENSE.txt'),
-        (MAIN_ROOT / 'toolchain' / 'hactool' / 'LICENSE', 'hactool-LICENSE.txt'),
         (MAIN_ROOT / 'refs' / 'MacNativeGames' / 'LICENSE', 'MacNativeGames-LICENSE.txt'),
     ]
     for src, name in pairs:
@@ -384,12 +377,11 @@ def collect_licenses(out):
 # ---- runtime/, recomp/, tools/, data/ ---------------------------------------------------------------------------------
 
 def lifted_version():
-    """The game version whose generated C the runtime library and --prove build against: v121, else v143."""
-    for version in ('v121', 'v143'):
-        if (MAIN_ROOT / 'generated' / version / 'layout.json').is_file():
-            return version
-    sys.exit('neither generated/v121 nor generated/v143 exists: extract a game version and lift it first '
-             '(tools/extract.py, recomp/gen.py; docs/building.md)')
+    """The version whose generated C the runtime library and --prove build against."""
+    if (MAIN_ROOT / 'generated' / GAME / 'layout.json').is_file():
+        return GAME
+    sys.exit(f'generated/{GAME} does not exist: extract the game and lift it first (tools/game_source.py, '
+             'recomp/gen.py; docs/building.md)')
 
 
 def profiles():
@@ -453,15 +445,15 @@ def build_sources(out, pgo):
     for d in TOOLS_DIRS:
         copy_tree(ROOT / 'tools' / d, out / 'tools' / d, lambda r: '__pycache__' in r or r.endswith('.md'))
     (out / 'data').mkdir(exist_ok=True)
-    text = shader_list.history(MAIN_ROOT / 'refs' / 'MacNativeGames', MNG_COMMIT)
-    (out / 'data' / 'shader_list.tsv').write_text(text, encoding='utf-8', newline='\n')
     for p in pgo.values():
         for f in (p, p.with_suffix('.json')):
             if f.is_file():
                 shutil.copy2(f, out / 'data' / f.name)
     copy_tree(ROOT / 'installer', out / 'installer', lambda r: '__pycache__' in r or r.startswith('launcher/'))
-    shutil.copy2(ROOT / 'ringfit.ini.example', out / 'ringfit.ini.example')
-    shutil.copy2(ROOT / 'THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
+    copy_tree(ROOT / 'launcher', out / 'launcher', lambda r: not r.endswith('.py'))
+    shutil.copy2(ROOT / 'docs' / 'images' / 'icon.png', out / 'launcher' / 'icon.png')
+    for name in ('ringfit.ini.example', 'THIRD_PARTY_NOTICES.md', 'LICENSE', 'recomplauncher.json'):
+        shutil.copy2(ROOT / name, out / name)
     (out / 'VERSION').write_text(version() + '\n', encoding='utf-8')
 
 
@@ -474,46 +466,17 @@ def version():
     return (ROOT / 'VERSION').read_text(encoding='utf-8').strip() + '+' + r.stdout.strip()
 
 
-# ---- TotK-Setup.exe --------------------------------------------------------------------------------------------------
-
-def c_wide(text):
-    """A C wide string literal of text: ASCII as is, everything else as a universal character name."""
-    bs = chr(92)
-    out = []
-    for ch in text:
-        if ch in (bs, '"'):
-            out.append(bs + ch)
-        elif 32 <= ord(ch) < 127:
-            out.append(ch)
-        elif ord(ch) < 0x10000:
-            out.append(f'{bs}u{ord(ch):04x}')
-        else:
-            sys.exit(f'launcher text: {ch!r} is outside the BMP')
-    return 'L"' + ''.join(out) + '"'
-
-
-def launcher_header(path):
-    """launcher_text.h: the launcher's two messages in every window language, taken from the installer's catalog
-    (LAUNCHER_TITLE_PT_BR for pt-BR.json, LAUNCHER_TITLE_ZH_HANS for zh-Hans.json...)."""
-    lines = [f'/* generated by tools/make_release.py from installer/text/{{{",".join(UI_LANGUAGES)}}}.json */']
-    for lang in UI_LANGUAGES:
-        texts = json.loads((ROOT / 'installer' / 'text' / f'{lang}.json').read_text(encoding='utf-8'))
-        for key in ('title', 'python_missing'):
-            macro = f'LAUNCHER_{key.upper()}_{lang.upper().replace("-", "_")}'
-            lines.append(f'#define {macro} {c_wide(texts["launcher." + key])}')
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('\n'.join(lines) + '\n', encoding='ascii')
-
+# ---- HealthyRPG-Launcher.exe ------------------------------------------------------------------------------------------
 
 def build_launcher(out, llvm):
     work = MAIN_ROOT / 'build' / 'release-check' / 'launcher'
-    launcher_header(work / 'launcher_text.h')
+    work.mkdir(parents=True, exist_ok=True)
     env = clean_env(llvm / 'bin')
-    res = work / 'launcher_rc.o'
-    run([llvm / 'bin' / 'llvm-windres.exe', '-I', ROOT / 'runtime', '-O', 'coff',
-         ROOT / 'installer' / 'launcher' / 'launcher.rc', '-o', res], env=env)
-    run([llvm / 'bin' / 'clang.exe', '-O2', '-mwindows', '-Wall', '-Wl,-s', '-I', work,
-         ROOT / 'installer' / 'launcher' / 'launcher.c', res, '-o', out / 'TotK-Setup.exe'], env=env)
+    res = work / 'stub_rc.o'
+    run([llvm / 'bin' / 'llvm-windres.exe', '-I', ROOT / 'runtime', '-O', 'coff', ROOT / 'launcher' / 'stub.rc',
+         '-o', res], env=env)
+    run([llvm / 'bin' / 'clang.exe', '-O2', '-mwindows', '-Wall', '-Wl,-s', ROOT / 'launcher' / 'stub.c', res,
+         '-o', out / f'{NAME}.exe'], env=env)
 
 
 # ---- checks ----------------------------------------------------------------------------------------------------------
@@ -530,24 +493,23 @@ def check_folder(out):
 
 
 def check_bundle(out):
-    """The folder's own python runs the installer without game files and the window's selftest."""
+    """The launcher program of the folder, without a game file: the setup says what it needs and fails, and the window
+    builds every tab."""
     chk = MAIN_ROOT / 'build' / 'release-check' / 'bundle'
     shutil.rmtree(chk, ignore_errors=True)
-    env = clean_env(out / 'python')
-    py = out / 'python' / 'python.exe'
-    r = subprocess.run([py, '-m', 'installer', '--lang', 'en-US', '--dest', chk / 'install', '--temp', chk / 'temp'],
-                       cwd=out, env=env, capture_output=True, text=True, timeout=600)
-    events = [json.loads(line) for line in r.stdout.splitlines() if line.startswith('{')]
-    errors = [e['id'] for e in events if e['type'] == 'error']
-    started = any(e['type'] == 'start' and e.get('release') == (out / 'VERSION').read_text().strip() for e in events)
-    steps = [e['phase'] for e in events if e['type'] == 'progress']
-    if errors != ['check.inputs_needed'] or not started or 'inputs' not in steps:
-        sys.exit(f'bundle check: exit {r.returncode}, errors {errors}, release read {started}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
-    print(f'bundle check: the installer ran the host check from the folder and stopped at the game files (exit {r.returncode})')
-    r = subprocess.run([py, '-m', 'installer.gui', '--selftest'], cwd=out, env=env, capture_output=True, text=True, timeout=300)
-    if r.returncode:
+    env = dict(clean_env(out / 'python'), RECOMPLAUNCHER_DATA=str(chk))
+    exe = out / f'{NAME}.exe'
+    r = subprocess.run([exe, '--prepare'], cwd=out, env=env, capture_output=True, text=True, encoding='utf-8', timeout=300)
+    last = (r.stdout.strip().splitlines() or [''])[-1]
+    if r.returncode != 1 or not last.startswith('Your copy of the game is needed'):
+        sys.exit(f'bundle check: --prepare exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
+    print('bundle check: the setup ran from the folder and stopped at the missing game file')
+    r = subprocess.run([exe, '--selftest'], cwd=out, env=env, capture_output=True, text=True, timeout=300)
+    if r.returncode or 'selftest ok' not in r.stdout:
         sys.exit(f'bundle check: window selftest exit {r.returncode}\n{r.stdout[-2000:]}\n{r.stderr[-2000:]}')
-    print('bundle check: the window built every screen in every language and closed')
+    print('bundle check: the window built every tab and closed')
+    for p in (*out.rglob('__pycache__'),):   # what these runs left
+        shutil.rmtree(p, ignore_errors=True)
 
 
 def sizes(out):
@@ -558,11 +520,12 @@ def sizes(out):
 
 
 def write_zip(out, path):
+    """The folder's files at the top of the zip: RecompLauncher looks for recomplauncher.json beside the program."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for p in sorted(out.rglob('*')):
             if p.is_file():
-                info = zipfile.ZipInfo((Path(out.name) / p.relative_to(out)).as_posix(), (1980, 1, 1, 0, 0, 0))
+                info = zipfile.ZipInfo(p.relative_to(out).as_posix(), (1980, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 z.writestr(info, p.read_bytes(), compresslevel=6)

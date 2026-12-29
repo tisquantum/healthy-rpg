@@ -93,7 +93,7 @@ Controls and Joy-Con pairing: [docs/controls.md](docs/controls.md).
 
 ## Credits
 
-Ring Fit Recomp builds on the projects below. What was taken from each, with its license, is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The repository's commit history was squashed for this release; the upstream contributors' work is credited here and in `LICENSE` and `THIRD_PARTY_NOTICES.md`.
+Ring Fit Recomp builds on the projects below. What was taken from each, with its license, is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The commit history includes that of the *Tears of the Kingdom* port this one was forked from; the upstream contributors' work is credited here and in `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 
 - [LAS Recomp](https://github.com/peiikai/LASRecomp)
 - [MacNativeGames](https://github.com/ly05010419/MacNativeGames)

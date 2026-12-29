@@ -62,6 +62,7 @@ Run every row that matches your diff and list the results in the description. Co
 | settings | `ringfit.exe --probe-cfg`; `python tests\settings_doc_check.py` |
 | button prompts | `.venv-py314\Scripts\python tests\romfs_prompts_test.py` |
 | mods, ExeFS patches | `.venv\Scripts\python tests\exefs_patches_test.py`; `ringfit.exe --probe-mods` |
+| `launcher/`, `recomplauncher.json`, `tools/game_source.py` | `python tests\launcher_test.py`; `python tests\recomplauncher_test.py`; `python tests\game_source_test.py` (Python 3.14); `python -m launcher --selftest` |
 | `installer/` | `python tests\installer_test.py`; `python tests\installer_gui_test.py` |
 | shader translator | `tools\xlate_smoke.py`; `tools\shader_census.py --version <ver> --translate` with no new failure groups |
 | rendering | a run in a scene where the change acts, with `RFA_VK_VALIDATION=1`: no new validation messages; screenshots before and after |

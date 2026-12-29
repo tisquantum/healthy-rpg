@@ -1,0 +1,731 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Healthy RPG Adventure",
+  "repo": "tisquantum/healthy-rpg",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your game (.nup, or .xci/.nsp with keys)",
+      "help": "Ring Fit Adventure. A .nup must hold the 1.2.0 update.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["nup"]
+        },
+        {
+          "type": "file",
+          "extensions": ["xci", "nsp", "xcz", "nsz"],
+          "requires": ["update", "prod", "title"]
+        }
+      ],
+      "check": {
+        "ids": ["01002FF008C24000"],
+        "nup_build_id": "b0a94a27a8ea158c"
+      }
+    },
+    {
+      "id": "update",
+      "role": "update",
+      "label": "Update 1.2.0 (.nsp)",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["nsp", "nsz", "xci", "xcz"]
+        }
+      ]
+    },
+    {
+      "id": "prod",
+      "role": "key",
+      "label": "prod.keys",
+      "help": "From your own Switch.",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["keys"]
+        }
+      ]
+    },
+    {
+      "id": "title",
+      "role": "key",
+      "label": "title.keys",
+      "help": "Only when the setup asks for it.",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["keys"]
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": ["HealthyRPG-Launcher.exe", "HealthyRPG.AppImage"],
+    "args": ["--play"],
+    "opens": "game"
+  },
+  "prepare": {
+    "program": ["HealthyRPG-Launcher.exe", "HealthyRPG.AppImage"],
+    "args": [
+      "--prepare",
+      "--game={input:game}",
+      "--update={input:update}",
+      "--prod-keys={input:prod}",
+      "--title-keys={input:title}"
+    ],
+    "label": "Building the game from your copy",
+    "done": [
+      "{data}/game/setup.json"
+    ],
+    "keeps_copy": true
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        {
+          "path": "{data}/game/ringfit.ini"
+        }
+      ]
+    }
+  ],
+  "folders": {
+    "game": [
+      {
+        "path": "{data}/game"
+      }
+    ],
+    "logs": [
+      {
+        "path": "{data}/game/logs"
+      }
+    ],
+    "saves": [
+      {
+        "path": "{data}/game/profile"
+      }
+    ]
+  },
+  "saves": [
+    "{data}/game/profile/save",
+    "{data}/game/profile/save-tx",
+    "{data}/game/profile/device-save",
+    "{data}/game/profile/account.uid",
+    "{data}/game/profile/ringcon.bin",
+    "{data}/game/ringfit.ini"
+  ],
+  "exit_codes": {
+    "70": "The game stopped with an error. The newest log says why (Open logs).",
+    "71": "The game crashed. The newest log says where (Open logs)."
+  },
+  "handles_discord_presence": true,
+  "groups": [
+    { "id": "Picture" },
+    { "id": "Color and HDR" },
+    { "id": "Sound" },
+    { "id": "Ring-Con and Joy-Cons" },
+    { "id": "Controls" },
+    { "id": "Language and system" },
+    { "id": "Advanced", "advanced": true }
+  ],
+  "settings": [
+    {
+      "id": "output_res",
+      "label": "Resolution",
+      "help": "The size the game draws at. The window takes the same size.",
+      "group": "Picture",
+      "choices": [
+        { "label": "1280 x 720", "set": { "display/output_res": "1280x720", "display/window_size": "1280x720", "display/patch_output": "1" } },
+        { "label": "1600 x 900", "set": { "display/output_res": "1600x900", "display/window_size": "1600x900", "display/patch_output": "1" } },
+        { "label": "1920 x 1080 (the game's own)", "set": { "display/output_res": "1920x1080", "display/window_size": "1920x1080", "display/patch_output": "0" } },
+        { "label": "2560 x 1440", "set": { "display/output_res": "2560x1440", "display/window_size": "2560x1440", "display/patch_output": "1" } },
+        { "label": "3840 x 2160", "set": { "display/output_res": "3840x2160", "display/window_size": "3840x2160", "display/patch_output": "1" } },
+        { "label": "1280 x 800 (16:10)", "set": { "display/output_res": "1280x800", "display/window_size": "1280x800", "display/patch_output": "1" } },
+        { "label": "1920 x 1200 (16:10)", "set": { "display/output_res": "1920x1200", "display/window_size": "1920x1200", "display/patch_output": "1" } },
+        { "label": "2560 x 1600 (16:10)", "set": { "display/output_res": "2560x1600", "display/window_size": "2560x1600", "display/patch_output": "1" } },
+        { "label": "2560 x 1080 (21:9)", "set": { "display/output_res": "2560x1080", "display/window_size": "2560x1080", "display/patch_output": "1" } },
+        { "label": "3440 x 1440 (21:9)", "set": { "display/output_res": "3440x1440", "display/window_size": "3440x1440", "display/patch_output": "1" } },
+        { "label": "3840 x 1600 (21:9)", "set": { "display/output_res": "3840x1600", "display/window_size": "3840x1600", "display/patch_output": "1" } },
+        { "label": "5120 x 2160 (21:9)", "set": { "display/output_res": "5120x2160", "display/window_size": "5120x2160", "display/patch_output": "1" } },
+        { "label": "3840 x 1080 (32:9)", "set": { "display/output_res": "3840x1080", "display/window_size": "3840x1080", "display/patch_output": "1" } },
+        { "label": "5120 x 1440 (32:9)", "set": { "display/output_res": "5120x1440", "display/window_size": "5120x1440", "display/patch_output": "1" } },
+        { "label": "2160 x 1440 (3:2)", "set": { "display/output_res": "2160x1440", "display/window_size": "2160x1440", "display/patch_output": "1" } },
+        { "label": "3000 x 2000 (3:2)", "set": { "display/output_res": "3000x2000", "display/window_size": "3000x2000", "display/patch_output": "1" } }
+      ],
+      "defaults": { "display/output_res": "1920x1080", "display/window_size": "1920x1080", "display/patch_output": "0" }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "help": "Borderless. F11 switches it in the game.",
+      "group": "Picture",
+      "choices": [
+        { "label": "On", "set": { "display/fullscreen": "1" } },
+        { "label": "Off", "set": { "display/fullscreen": "0" } }
+      ],
+      "defaults": { "display/fullscreen": "0" }
+    },
+    {
+      "id": "aspect",
+      "label": "Picture shape",
+      "help": "When the window has another shape than the resolution.",
+      "group": "Picture",
+      "choices": [
+        { "label": "Keep shape (black bars)", "set": { "display/aspect": "fit" } },
+        { "label": "Stretch to window", "set": { "display/aspect": "stretch" } }
+      ],
+      "defaults": { "display/aspect": "fit" }
+    },
+    {
+      "id": "movie_aspect",
+      "label": "Movie shape",
+      "group": "Picture",
+      "choices": [
+        { "label": "Keep shape (black bars)", "set": { "display/movie_aspect": "keep" } },
+        { "label": "Stretch to screen", "set": { "display/movie_aspect": "stretch" } }
+      ],
+      "defaults": { "display/movie_aspect": "keep" }
+    },
+    {
+      "id": "vk_present",
+      "label": "Presentation",
+      "group": "Picture",
+      "choices": [
+        { "label": "Mailbox (smooth, low delay)", "set": { "display/vk_present": "mailbox" } },
+        { "label": "V-Sync", "set": { "display/vk_present": "fifo" } },
+        { "label": "Uncapped (may tear)", "set": { "display/vk_present": "immediate" } }
+      ],
+      "defaults": { "display/vk_present": "mailbox" }
+    },
+    {
+      "id": "aniso",
+      "label": "Texture filtering",
+      "help": "Keeps floors and walls sharp at a distance.",
+      "group": "Picture",
+      "choices": [
+        { "label": "The game's own", "set": { "display/aniso": "game" } },
+        { "label": "2x", "set": { "display/aniso": "2" } },
+        { "label": "4x", "set": { "display/aniso": "4" } },
+        { "label": "8x", "set": { "display/aniso": "8" } },
+        { "label": "16x", "set": { "display/aniso": "16" } }
+      ],
+      "defaults": { "display/aniso": "game" }
+    },
+    {
+      "id": "upscaler",
+      "label": "Upscaling to the window",
+      "help": "Used when the window is larger than the resolution.",
+      "group": "Picture",
+      "choices": [
+        { "label": "AMD FSR 1", "set": { "display/upscaler": "fsr" } },
+        { "label": "Bilinear", "set": { "display/upscaler": "bilinear" } }
+      ],
+      "defaults": { "display/upscaler": "fsr" }
+    },
+    {
+      "id": "sharpness",
+      "label": "FSR sharpness",
+      "group": "Picture",
+      "slider": { "key": "display/sharpness", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "display/sharpness": "80" },
+      "when": { "display/upscaler": "fsr" }
+    },
+    {
+      "id": "perf_overlay",
+      "label": "Performance overlay",
+      "help": "F10 switches it in the game.",
+      "group": "Picture",
+      "choices": [
+        { "label": "Off", "set": { "display/perf_overlay": "off" } },
+        { "label": "Frame rate", "set": { "display/perf_overlay": "fps" } },
+        { "label": "Full", "set": { "display/perf_overlay": "full" } }
+      ],
+      "defaults": { "display/perf_overlay": "off" }
+    },
+    {
+      "id": "color_preset",
+      "label": "Color profile",
+      "group": "Color and HDR",
+      "choices": [
+        { "label": "Default", "set": { "display/color_preset": "default" } },
+        { "label": "Vivid", "set": { "display/color_preset": "vivid" } },
+        { "label": "Clarity", "set": { "display/color_preset": "clarity" } },
+        { "label": "Custom (the sliders below)", "set": { "display/color_preset": "custom" } }
+      ],
+      "defaults": { "display/color_preset": "default" }
+    },
+    {
+      "id": "color_brightness",
+      "label": "Brightness",
+      "group": "Color and HDR",
+      "slider": { "key": "display/color_brightness", "min": -30, "max": 30, "step": 1, "format": "%.0f" },
+      "defaults": { "display/color_brightness": "0" },
+      "when": { "display/color_preset": "custom" }
+    },
+    {
+      "id": "color_contrast",
+      "label": "Contrast",
+      "group": "Color and HDR",
+      "slider": { "key": "display/color_contrast", "min": 70, "max": 150, "step": 1, "format": "%.0f" },
+      "defaults": { "display/color_contrast": "100" },
+      "when": { "display/color_preset": "custom" }
+    },
+    {
+      "id": "color_saturation",
+      "label": "Saturation",
+      "group": "Color and HDR",
+      "slider": { "key": "display/color_saturation", "min": 50, "max": 200, "step": 5, "format": "%.0f" },
+      "defaults": { "display/color_saturation": "100" },
+      "when": { "display/color_preset": "custom" }
+    },
+    {
+      "id": "color_gamma",
+      "label": "Gamma",
+      "group": "Color and HDR",
+      "slider": { "key": "display/color_gamma", "min": 0.8, "max": 1.2, "step": 0.01, "format": "%.2f" },
+      "defaults": { "display/color_gamma": "1" },
+      "when": { "display/color_preset": "custom" }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR output (experimental)",
+      "help": "Needs an HDR display with HDR switched on in the system.",
+      "group": "Color and HDR",
+      "choices": [
+        { "label": "On", "set": { "display/hdr": "1" } },
+        { "label": "Off", "set": { "display/hdr": "0" } }
+      ],
+      "defaults": { "display/hdr": "0" }
+    },
+    {
+      "id": "hdr_peak_nits",
+      "label": "Display peak brightness (nits)",
+      "group": "Color and HDR",
+      "slider": { "key": "display/hdr_peak_nits", "min": 400, "max": 4000, "step": 50, "format": "%.0f" },
+      "defaults": { "display/hdr_peak_nits": "1000" },
+      "when": { "display/hdr": "1" }
+    },
+    {
+      "id": "hdr_game_nits",
+      "label": "Picture brightness (nits)",
+      "group": "Color and HDR",
+      "slider": { "key": "display/hdr_game_nits", "min": 80, "max": 500, "step": 1, "format": "%.0f" },
+      "defaults": { "display/hdr_game_nits": "203" },
+      "when": { "display/hdr": "1" }
+    },
+    {
+      "id": "hdr_ui_nits",
+      "label": "Menu brightness (nits)",
+      "group": "Color and HDR",
+      "slider": { "key": "display/hdr_ui_nits", "min": 80, "max": 500, "step": 1, "format": "%.0f" },
+      "defaults": { "display/hdr_ui_nits": "203" },
+      "when": { "display/hdr": "1" }
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "group": "Sound",
+      "slider": { "key": "audio/volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "audio/volume": "100" }
+    },
+    {
+      "id": "volume_music",
+      "label": "Music",
+      "group": "Sound",
+      "slider": { "key": "audio/volume_music", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "audio/volume_music": "100" }
+    },
+    {
+      "id": "volume_sfx",
+      "label": "Sound effects",
+      "group": "Sound",
+      "slider": { "key": "audio/volume_sfx", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "audio/volume_sfx": "100" }
+    },
+    {
+      "id": "volume_voice",
+      "label": "Voices",
+      "group": "Sound",
+      "slider": { "key": "audio/volume_voice", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "audio/volume_voice": "100" }
+    },
+    {
+      "id": "audio_channels",
+      "label": "Speakers",
+      "group": "Sound",
+      "choices": [
+        { "label": "Stereo", "set": { "audio/audio_channels": "stereo" } },
+        { "label": "5.1 surround", "set": { "audio/audio_channels": "5.1" } },
+        { "label": "Automatic", "set": { "audio/audio_channels": "auto" } }
+      ],
+      "defaults": { "audio/audio_channels": "stereo" }
+    },
+    {
+      "id": "joycon",
+      "label": "Read Joy-Cons directly",
+      "help": "The right Joy-Con sits in the Ring-Con, the left one in the leg strap. Pair both over Bluetooth first.",
+      "group": "Ring-Con and Joy-Cons",
+      "choices": [
+        { "label": "On", "set": { "input/joycon": "1" } },
+        { "label": "Off", "set": { "input/joycon": "0" } }
+      ],
+      "defaults": { "input/joycon": "1" }
+    },
+    {
+      "id": "ringcon",
+      "label": "Ring-Con attached",
+      "help": "Without a ring the game stops at the Suit-Up Guide. With no Joy-Cons paired, ZR squeezes and ZL pulls an emulated ring.",
+      "group": "Ring-Con and Joy-Cons",
+      "choices": [
+        { "label": "On", "set": { "input/ringcon": "1" } },
+        { "label": "Off", "set": { "input/ringcon": "0" } }
+      ],
+      "defaults": { "input/ringcon": "1" }
+    },
+    {
+      "id": "ringcon_invert",
+      "label": "Swap squeeze and pull",
+      "help": "For a real Ring-Con that reads backwards.",
+      "group": "Ring-Con and Joy-Cons",
+      "choices": [
+        { "label": "On", "set": { "input/ringcon_invert": "1" } },
+        { "label": "Off", "set": { "input/ringcon_invert": "0" } }
+      ],
+      "defaults": { "input/ringcon_invert": "0" },
+      "when": { "input/joycon": "1" }
+    },
+    {
+      "id": "ir",
+      "label": "Heart-rate camera",
+      "help": "The right Joy-Con's infrared camera measures your pulse when the game asks.",
+      "group": "Ring-Con and Joy-Cons",
+      "choices": [
+        { "label": "On", "set": { "input/ir": "1" } },
+        { "label": "Off", "set": { "input/ir": "0" } }
+      ],
+      "defaults": { "input/ir": "1" },
+      "when": { "input/joycon": "1" }
+    },
+    {
+      "id": "pad_layout",
+      "label": "Controller button layout",
+      "help": "Which face button is A.",
+      "group": "Controls",
+      "choices": [
+        { "label": "Automatic", "set": { "input/pad_layout": "auto" } },
+        { "label": "Nintendo (by position)", "set": { "input/pad_layout": "nintendo" } },
+        { "label": "Xbox (by label)", "set": { "input/pad_layout": "xbox" } }
+      ],
+      "defaults": { "input/pad_layout": "auto" }
+    },
+    {
+      "id": "motion",
+      "label": "Motion controls",
+      "group": "Controls",
+      "choices": [
+        { "label": "On", "set": { "input/motion": "1" } },
+        { "label": "Off", "set": { "input/motion": "0" } }
+      ],
+      "defaults": { "input/motion": "1" }
+    },
+    {
+      "id": "rumble",
+      "label": "Vibration",
+      "group": "Controls",
+      "choices": [
+        { "label": "On", "set": { "input/rumble": "1" } },
+        { "label": "Off", "set": { "input/rumble": "0" } }
+      ],
+      "defaults": { "input/rumble": "1" }
+    },
+    {
+      "id": "rumble_strength",
+      "label": "Vibration strength (%)",
+      "group": "Controls",
+      "slider": { "key": "input/rumble_strength", "min": 0, "max": 300, "step": 10, "format": "%.0f" },
+      "defaults": { "input/rumble_strength": "130" },
+      "when": { "input/rumble": "1" }
+    },
+    {
+      "id": "stick_deadzone",
+      "label": "Stick dead zone (%)",
+      "help": "Raise it if a stick drifts.",
+      "group": "Controls",
+      "slider": { "key": "input/stick_deadzone", "min": 0, "max": 50, "step": 1, "format": "%.0f" },
+      "defaults": { "input/stick_deadzone": "8" }
+    },
+    {
+      "id": "keys",
+      "label": "Keyboard and mouse",
+      "help": "Controllers keep their own buttons. F1, F8, F10, F11 and Escape belong to the game.",
+      "group": "Controls",
+      "bindings": {
+        "separator": ", ",
+        "max": 4,
+        "actions": [
+          { "label": "A", "key": "input/bind_a" },
+          { "label": "B", "key": "input/bind_b" },
+          { "label": "X", "key": "input/bind_x" },
+          { "label": "Y", "key": "input/bind_y" },
+          { "label": "L", "key": "input/bind_l" },
+          { "label": "R", "key": "input/bind_r" },
+          { "label": "ZL (pull the ring)", "key": "input/bind_zl" },
+          { "label": "ZR (squeeze the ring)", "key": "input/bind_zr" },
+          { "label": "Plus", "key": "input/bind_plus" },
+          { "label": "Minus", "key": "input/bind_minus" },
+          { "label": "D-pad up", "key": "input/bind_up" },
+          { "label": "D-pad down", "key": "input/bind_down" },
+          { "label": "D-pad left", "key": "input/bind_left" },
+          { "label": "D-pad right", "key": "input/bind_right" },
+          { "label": "Left stick click", "key": "input/bind_lclick" },
+          { "label": "Right stick click", "key": "input/bind_rclick" },
+          { "label": "Left stick up (jog)", "key": "input/bind_lstick_up" },
+          { "label": "Left stick down", "key": "input/bind_lstick_down" },
+          { "label": "Left stick left", "key": "input/bind_lstick_left" },
+          { "label": "Left stick right", "key": "input/bind_lstick_right" },
+          { "label": "Right stick up", "key": "input/bind_rstick_up" },
+          { "label": "Right stick down", "key": "input/bind_rstick_down" },
+          { "label": "Right stick left (tilt)", "key": "input/bind_rstick_left" },
+          { "label": "Right stick right (tilt)", "key": "input/bind_rstick_right" },
+          { "label": "Shake", "key": "input/bind_shake" }
+        ],
+        "names": {
+          "Space": "space",
+          "Return": "enter",
+          "Tab": "tab",
+          "Backspace": "backspace",
+          "Shift": "lshift",
+          "Ctrl": "lctrl",
+          "Alt": "lalt",
+          "Up": "up",
+          "Down": "down",
+          "Left": "left",
+          "Right": "right",
+          "Mouse Left": "mouse_l",
+          "Mouse Right": "mouse_r",
+          "Mouse Middle": "mouse_m",
+          "Mouse 4": "mouse_x1",
+          "Mouse 5": "mouse_x2",
+          "A": "a",
+          "B": "b",
+          "C": "c",
+          "D": "d",
+          "E": "e",
+          "F": "f",
+          "G": "g",
+          "H": "h",
+          "I": "i",
+          "J": "j",
+          "K": "k",
+          "L": "l",
+          "M": "m",
+          "N": "n",
+          "O": "o",
+          "P": "p",
+          "Q": "q",
+          "R": "r",
+          "S": "s",
+          "T": "t",
+          "U": "u",
+          "V": "v",
+          "W": "w",
+          "X": "x",
+          "Y": "y",
+          "Z": "z",
+          "F2": "f2",
+          "F3": "f3",
+          "F4": "f4",
+          "F5": "f5",
+          "F6": "f6",
+          "F7": "f7",
+          "F9": "f9",
+          "F12": "f12"
+        }
+      },
+      "defaults": {
+        "input/bind_a": "e",
+        "input/bind_b": "lshift",
+        "input/bind_x": "space",
+        "input/bind_y": "mouse_l, t",
+        "input/bind_l": "q",
+        "input/bind_r": "r",
+        "input/bind_zl": "mouse_r, z",
+        "input/bind_zr": "f, x",
+        "input/bind_lclick": "lctrl",
+        "input/bind_rclick": "c",
+        "input/bind_left": "1",
+        "input/bind_up": "2",
+        "input/bind_right": "3",
+        "input/bind_down": "4",
+        "input/bind_plus": "tab",
+        "input/bind_minus": "m",
+        "input/bind_shake": "g",
+        "input/bind_lstick_up": "w",
+        "input/bind_lstick_left": "a",
+        "input/bind_lstick_down": "s",
+        "input/bind_lstick_right": "d",
+        "input/bind_rstick_left": "left",
+        "input/bind_rstick_right": "right",
+        "input/bind_rstick_up": "up",
+        "input/bind_rstick_down": "down"
+      }
+    },
+    {
+      "id": "lang",
+      "label": "Game language",
+      "help": "Chinese and Korean need font files the setup cannot make (docs/launcher.md).",
+      "group": "Language and system",
+      "choices": [
+        { "label": "Automatic (your system)", "set": { "language/lang": "" } },
+        { "label": "English (US)", "set": { "language/lang": "en-US" } },
+        { "label": "English (UK)", "set": { "language/lang": "en-GB" } },
+        { "label": "Français", "set": { "language/lang": "fr" } },
+        { "label": "Français (Canada)", "set": { "language/lang": "fr-CA" } },
+        { "label": "Deutsch", "set": { "language/lang": "de" } },
+        { "label": "Italiano", "set": { "language/lang": "it" } },
+        { "label": "Español", "set": { "language/lang": "es" } },
+        { "label": "Español (Latinoamérica)", "set": { "language/lang": "es-419" } },
+        { "label": "Nederlands", "set": { "language/lang": "nl" } },
+        { "label": "日本語", "set": { "language/lang": "ja" } }
+      ],
+      "defaults": { "language/lang": "" }
+    },
+    {
+      "id": "menu_lang",
+      "label": "Settings menu language (F1)",
+      "group": "Language and system",
+      "choices": [
+        { "label": "Automatic (your system)", "set": { "language/menu_lang": "" } },
+        { "label": "English", "set": { "language/menu_lang": "en" } },
+        { "label": "Русский", "set": { "language/menu_lang": "ru" } },
+        { "label": "Português (Brasil)", "set": { "language/menu_lang": "pt-BR" } },
+        { "label": "简体中文", "set": { "language/menu_lang": "zh-Hans" } }
+      ],
+      "defaults": { "language/menu_lang": "" }
+    },
+    {
+      "id": "assume_focus",
+      "label": "Keep running in the background",
+      "group": "Language and system",
+      "choices": [
+        { "label": "Yes", "set": { "display/assume_focus": "1" } },
+        { "label": "No", "set": { "display/assume_focus": "0" } }
+      ],
+      "defaults": { "display/assume_focus": "1" }
+    },
+    {
+      "id": "discord_rpc",
+      "label": "Discord status",
+      "group": "Language and system",
+      "choices": [
+        { "label": "On", "set": { "discord/discord_rpc": "1" } },
+        { "label": "Off", "set": { "discord/discord_rpc": "0" } }
+      ],
+      "defaults": { "discord/discord_rpc": "0" }
+    },
+    {
+      "id": "gpu_index",
+      "label": "Graphics card",
+      "help": "For PCs with more than one card.",
+      "group": "Advanced",
+      "advanced": true,
+      "choices": [
+        { "label": "Automatic", "set": { "display/gpu_index": "" } },
+        { "label": "Card 0 in the log", "set": { "display/gpu_index": "0" } },
+        { "label": "Card 1 in the log", "set": { "display/gpu_index": "1" } },
+        { "label": "Card 2 in the log", "set": { "display/gpu_index": "2" } },
+        { "label": "Card 3 in the log", "set": { "display/gpu_index": "3" } }
+      ],
+      "defaults": { "display/gpu_index": "" }
+    },
+    {
+      "id": "reflex",
+      "label": "NVIDIA Reflex",
+      "group": "Advanced",
+      "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "display/reflex": "off" } },
+        { "label": "On", "set": { "display/reflex": "on" } },
+        { "label": "On + Boost", "set": { "display/reflex": "boost" } }
+      ],
+      "defaults": { "display/reflex": "off" }
+    },
+    {
+      "id": "rumble_curve",
+      "label": "Vibration curve",
+      "help": "Lower makes weak pulses stronger.",
+      "group": "Advanced",
+      "advanced": true,
+      "slider": { "key": "input/rumble_curve", "min": 0.2, "max": 1.5, "step": 0.05, "format": "%.2f" },
+      "defaults": { "input/rumble_curve": "0.6" },
+      "when": { "input/rumble": "1" }
+    },
+    {
+      "id": "rumble_triggers",
+      "label": "Vibrating triggers",
+      "help": "Xbox controllers only.",
+      "group": "Advanced",
+      "advanced": true,
+      "choices": [
+        { "label": "On", "set": { "input/rumble_triggers": "1" } },
+        { "label": "Off", "set": { "input/rumble_triggers": "0" } }
+      ],
+      "defaults": { "input/rumble_triggers": "0" },
+      "when": { "input/rumble": "1" }
+    },
+    {
+      "id": "gyro_auto_bias",
+      "label": "Learn gyro drift at rest",
+      "group": "Advanced",
+      "advanced": true,
+      "choices": [
+        { "label": "On", "set": { "input/gyro_auto_bias": "1" } },
+        { "label": "Off", "set": { "input/gyro_auto_bias": "0" } }
+      ],
+      "defaults": { "input/gyro_auto_bias": "0" },
+      "when": { "input/motion": "1" }
+    },
+    {
+      "id": "joycon_log",
+      "label": "Log Joy-Con details",
+      "help": "For a problem report.",
+      "group": "Advanced",
+      "advanced": true,
+      "choices": [
+        { "label": "On", "set": { "input/joycon_log": "1" } },
+        { "label": "Off", "set": { "input/joycon_log": "0" } }
+      ],
+      "defaults": { "input/joycon_log": "0" }
+    }
+  ],
+  "actions": [
+    { "id": "logs", "label": "Open logs", "open": "logs" },
+    { "id": "saves", "label": "Open saves", "open": "saves" },
+    {
+      "id": "shaders",
+      "label": "Clear shader cache",
+      "help": "The game makes it again as you play. Try it after a graphics glitch.",
+      "clear": "game/shader-cache"
+    }
+  ],
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": { "vulkan": "1.3" }
+    },
+    "linux": {
+      "glibc": "2.34",
+      "graphics": { "vulkan": "1.3" }
+    },
+    "minimum": {
+      "cpu": "64-bit x86 with SSE4.2 (AVX2 gets a faster build)",
+      "gpu": "Vulkan 1.3 with VK_EXT_external_memory_host",
+      "storage": "5 GB free during setup"
+    },
+    "notes": "The real Ring-Con needs a right Joy-Con paired over Bluetooth, and jogging needs a left one. Without them a controller or keyboard plays an emulated ring."
+  }
+}

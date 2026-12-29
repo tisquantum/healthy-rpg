@@ -1,0 +1,3 @@
+/* The icon of HealthyRPG-Launcher.exe, the same as ringfit.exe's. tools/make_release.py compiles this file with
+   llvm-windres -I runtime and links it with stub.c. */
+1 ICON "ringfit.ico"

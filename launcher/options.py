@@ -11,6 +11,7 @@ RESOLUTIONS = {
     '3:2': ['1920x1280', '2160x1440', '2256x1504', '2880x1920', '3000x2000'],
 }
 ASPECTS = list(RESOLUTIONS)
+GAME_RES = '1920x1080'      # the console's docked size, the game's own
 MIN_RES = (1280, 720)       # output_res limits (ringfit.ini.example)
 MAX_RES = (7680, 4320)
 
@@ -86,10 +87,11 @@ def aspect_of(text):
 
 
 def describe_bind(value):
-    """A bind_ line's keys for display: 'key:e, pad:default' -> 'E'; None (no line) -> 'Default'."""
+    """A bind_ line's keys for display: 'e' or 'key:e, pad:default' -> 'E'; None (no line) -> 'Default'."""
     if not value:
         return 'Default'
-    keys = [p.strip()[4:] for p in value.split(',') if p.strip().lower().startswith('key:')]
+    keys = [p.strip().lower().removeprefix('key:') for p in value.split(',')]
+    keys = [k for k in keys if ':' not in k and k not in ('none', 'default')]   # a name alone is a key; pad: is not
     keys = [k for k in keys if k]
     if keys:
         return ', '.join(k.upper() if len(k) == 1 else k for k in keys)

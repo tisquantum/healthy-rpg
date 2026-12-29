@@ -1,18 +1,20 @@
 """The Healthy RPG Adventure launcher window: python -m launcher [--game DIR]
 
-Edits ringfit.ini next to ringfit.exe (screen, controls, key bindings, Ring-Con) and starts the game. Settings are
+Edits ringfit.ini next to ringfit.exe (screen, controls, key bindings, Ring-Con), shows the Joy-Cons and the Ring-Con
+live (ringview.py), builds the game from the player's copy in a release (setupwin.py) and starts the game. Settings are
 read from the file when the window opens and written back, line by line, by Save and by Begin Adventure; a setting left
 at the game's default is not written. Decisions about the ini live in settings.py, the choices in options.py.
 """
 import argparse
 import ctypes
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 try:
     ctypes.windll.shcore.SetProcessDpiAwareness(1)   # before the first Tk window, so Windows does not stretch it
-except (AttributeError, OSError):
+except (AttributeError, OSError):         # not Windows, or a manifest set it
     pass
 
 import tkinter as tk                       # noqa: E402
@@ -20,7 +22,8 @@ from tkinter import filedialog, messagebox, ttk   # noqa: E402
 from tkinter import font as tkfont         # noqa: E402
 
 from . import options as opt               # noqa: E402
-from . import settings                     # noqa: E402
+from . import paths, ringview, settings    # noqa: E402
+from .setupwin import SetupWindow          # noqa: E402
 
 TITLE = 'Healthy RPG Adventure'
 # Forest and parchment with a gold ring: the adventure's colours.
@@ -28,11 +31,9 @@ BG, PANEL, INK, MUTED = '#16342a', '#f5ebd0', '#3b2c18', '#7a6a4c'
 GOLD, GOLD_HI, LEAF, LEAF_DK, SKY_TOP, SKY_BOT = '#e3a82a', '#f4c34f', '#5aa845', '#2f6f3a', '#5fb4d9', '#d7f0e4'
 
 
-def bundled_dir():
-    """The folder the launcher's own files sit in: the exe's folder when frozen, else the repository."""
-    if getattr(sys, 'frozen', False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
+# Tk replaces a font family the system lacks with its default, a small bitmap one on some Linux systems.
+SERIF, SANS = ('Georgia', 'Segoe UI') if os.name == 'nt' else ('DejaVu Serif', 'DejaVu Sans')
+RING_POLL_MS = 50
 
 
 class Banner(tk.Canvas):
@@ -40,8 +41,8 @@ class Banner(tk.Canvas):
 
     def __init__(self, master):
         super().__init__(master, height=110, highlightthickness=0, bd=0, bg=BG)
-        self.title_font = tkfont.Font(family='Georgia', size=24, weight='bold')
-        self.sub_font = tkfont.Font(family='Georgia', size=11, slant='italic')
+        self.title_font = tkfont.Font(family=SERIF, size=24, weight='bold')
+        self.sub_font = tkfont.Font(family=SERIF, size=11, slant='italic')
         self.bind('<Configure>', self.draw)
 
     @staticmethod
@@ -73,7 +74,7 @@ class GoldButton(tk.Label):
     """A flat gold button that lights up under the pointer."""
 
     def __init__(self, master, text, command, big=False, **kw):
-        font = tkfont.Font(family='Georgia', size=15 if big else 10, weight='bold')
+        font = tkfont.Font(family=SERIF, size=15 if big else 10, weight='bold')
         super().__init__(master, text=text, font=font, bg=GOLD, fg='#3a2606', cursor='hand2', relief='raised', bd=3,
                          padx=22 if big else 12, pady=8 if big else 4, **kw)
         self.command = command
@@ -87,8 +88,11 @@ class Launcher(tk.Tk):
         super().__init__()
         self.title(TITLE)
         self.configure(bg=BG)
-        self.minsize(760, 640)
-        self.geometry('820x720')
+        self.minsize(780, 660)
+        self.geometry('860x760')
+        self.set_icon()
+        self.monitor = ringview.Monitor()
+        self.watching = None    # the settings the running monitor was started with
         self.game_dir = Path(game_dir) if game_dir else None
         self.ini = None
         self.vars = {}
@@ -99,19 +103,56 @@ class Launcher(tk.Tk):
         self.build_tabs()
         self.build_footer()
         self.load(self.game_dir)
+        self.protocol('WM_DELETE_WINDOW', self.close)
+        self.watch_ring()
+
+    def set_icon(self):
+        try:
+            if os.name == 'nt':
+                here = paths.root()
+                ico = next(p for p in (Path(getattr(sys, '_MEIPASS', here)) / 'ringfit.ico',
+                                       here / 'runtime' / 'ringfit.ico') if p.is_file())
+                self.iconbitmap(default=str(ico))
+            else:
+                png = next(p for p in (Path(__file__).with_name('icon.png'),
+                                       paths.root() / 'docs' / 'images' / 'icon.png') if p.is_file())
+                self.icon_image = tk.PhotoImage(file=str(png))
+                self.iconphoto(True, self.icon_image)
+        except (StopIteration, tk.TclError):
+            pass    # the window works without it
+
+    # ---- the Ring-Con --------------------------------------------------------------------------------------------
+    def ring_env(self):
+        """The Ring-Con tab's switches as they stand, so the picture follows them before Save."""
+        return {'RFA_' + k.upper(): str(int(self.vars[k][1].get())) for k in ('joycon', 'ringcon', 'ringcon_invert')}
+
+    def watch_ring(self):
+        """Keep the monitor in step with the game folder and the switches, and draw its last status."""
+        wanted = (self.game_dir, tuple(self.ring_env().values()))
+        if wanted != self.watching:
+            self.watching = wanted
+            self.monitor.start(self.game_dir / settings.GAME_EXE if self.game_dir else None, self.ring_env())
+        status = self.monitor.status
+        self.ring_view.show(status)
+        self.ring_badge.show(status)
+        self.after(RING_POLL_MS, self.watch_ring)
+
+    def close(self):
+        self.monitor.stop()     # the Joy-Cons are free for the game again
+        self.destroy()
 
     # ---- styling ------------------------------------------------------------------------------------------------
     def style_widgets(self):
         s = ttk.Style(self)
         s.theme_use('clam')
-        body = tkfont.Font(family='Segoe UI', size=10)
+        body = tkfont.Font(family=SANS, size=10)
         self.option_add('*Font', body)
         self.option_add('*TCombobox*Listbox.font', body)
         s.configure('.', background=PANEL, foreground=INK, font=body)
         s.configure('TFrame', background=PANEL)
         s.configure('TLabel', background=PANEL, foreground=INK)
-        s.configure('Hint.TLabel', foreground=MUTED, font=('Segoe UI', 9, 'italic'))
-        s.configure('Head.TLabel', font=('Georgia', 13, 'bold'), foreground=LEAF_DK)
+        s.configure('Hint.TLabel', foreground=MUTED, font=(SANS, 9, 'italic'))
+        s.configure('Head.TLabel', font=(SERIF, 13, 'bold'), foreground=LEAF_DK)
         s.configure('TCheckbutton', background=PANEL, foreground=INK, focuscolor=PANEL)
         s.map('TCheckbutton', background=[('active', PANEL)])
         s.configure('TCombobox', fieldbackground='#fffaf0', background=GOLD, arrowcolor=INK, padding=3)
@@ -121,8 +162,9 @@ class Launcher(tk.Tk):
         s.configure('Horizontal.TScale', background=PANEL, troughcolor='#d9c89b')
         s.configure('TNotebook', background=BG, borderwidth=0, tabmargins=(8, 8, 8, 0))
         s.configure('TNotebook.Tab', background='#2d5a43', foreground='#e8dfc0', padding=(18, 8),
-                    font=('Georgia', 11, 'bold'), borderwidth=0)
+                    font=(SERIF, 11, 'bold'), borderwidth=0)
         s.map('TNotebook.Tab', background=[('selected', PANEL)], foreground=[('selected', LEAF_DK)])
+        s.configure('Horizontal.TProgressbar', background=LEAF, troughcolor='#d9c89b', bordercolor='#d9c89b')
         s.configure('Key.TButton', background=GOLD, foreground='#3a2606', padding=(10, 2))
         s.map('Key.TButton', background=[('active', GOLD_HI)])
 
@@ -220,17 +262,18 @@ class Launcher(tk.Tk):
 
     def build_ring(self):
         p = self.ring_tab
-        self.heading(p, 0, 'Ring-Con and Leg Strap')
-        self.toggle(p, 1, 'Ring-Con attached', 'ringcon', True,
+        self.heading(p, 0, 'Your controllers, live')
+        self.ring_view = ringview.RingView(p, (SERIF, SANS))
+        self.ring_view.grid(row=1, column=0, columnspan=3, pady=(6, 8))
+        self.toggle(p, 2, 'Ring-Con attached', 'ringcon', True,
                     'Without a ring the game stops at the Suit-Up Guide')
-        self.toggle(p, 2, 'Read Joy-Cons directly', 'joycon', True,
+        self.toggle(p, 3, 'Read Joy-Cons directly', 'joycon', True,
                     'Right Joy-Con = Ring-Con, left = leg strap')
-        self.toggle(p, 3, 'Invert squeeze and pull', 'ringcon_invert', False, 'For a real Ring-Con reading backwards')
-        self.toggle(p, 4, 'Heart-rate camera', 'ir', True, 'Right Joy-Con IR camera')
-        ttk.Label(p, style='Hint.TLabel', wraplength=640, justify='left',
-                  text='With no Joy-Cons paired the ring is emulated: ZR squeezes it and ZL pulls it. '
-                       'See docs/controls.md, "Joy-Cons and the Ring-Con".').grid(
-            row=5, column=0, columnspan=3, sticky='w', pady=(18, 0))
+        self.toggle(p, 4, 'Invert squeeze and pull', 'ringcon_invert', False, 'For a real Ring-Con reading backwards')
+        self.toggle(p, 5, 'Heart-rate camera', 'ir', True, 'Right Joy-Con IR camera')
+        ttk.Label(p, style='Hint.TLabel', wraplength=700, justify='left',
+                  text='With no Joy-Cons paired the ring is emulated: ZR squeezes it and ZL pulls it.').grid(
+            row=6, column=0, columnspan=3, sticky='w', pady=(8, 0))
 
     def build_keys(self):
         p = self.keys_tab
@@ -246,9 +289,12 @@ class Launcher(tk.Tk):
         canvas.grid(row=1, column=0, columnspan=3, sticky='nsew', pady=(8, 0))
         bar.grid(row=1, column=3, sticky='ns', pady=(8, 0))
         p.rowconfigure(1, weight=1)
-        canvas.bind('<Enter>', lambda e: canvas.bind_all('<MouseWheel>',
-                                                         lambda ev: canvas.yview_scroll(-ev.delta // 120, 'units')))
-        canvas.bind('<Leave>', lambda e: canvas.unbind_all('<MouseWheel>'))
+        # X11 reports the wheel as buttons 4 and 5
+        wheel = {'<MouseWheel>': lambda e: canvas.yview_scroll(-e.delta // 120, 'units')} if os.name == 'nt' else {
+            '<Button-4>': lambda e: canvas.yview_scroll(-1, 'units'),
+            '<Button-5>': lambda e: canvas.yview_scroll(1, 'units')}
+        canvas.bind('<Enter>', lambda e: [canvas.bind_all(k, f) for k, f in wheel.items()])
+        canvas.bind('<Leave>', lambda e: [canvas.unbind_all(k) for k in wheel])
         for i, (name, label) in enumerate(opt.BINDABLE):
             ttk.Label(inner, text=label, width=18).grid(row=i, column=0, sticky='w', pady=3)
             value = ttk.Label(inner, width=22, foreground=LEAF_DK)
@@ -264,11 +310,17 @@ class Launcher(tk.Tk):
     def build_footer(self):
         foot = tk.Frame(self, bg=BG)
         foot.pack(fill='x', padx=14, pady=12)
-        tk.Label(foot, textvariable=self.status, bg=BG, fg='#cfe3c8', anchor='w', font=('Segoe UI', 9)).pack(
-            side='left', fill='x', expand=True)
-        GoldButton(foot, 'Choose game folder', self.pick_folder).pack(side='left', padx=4)
-        GoldButton(foot, 'Save', self.save).pack(side='left', padx=4)
-        GoldButton(foot, '⚔  BEGIN ADVENTURE', self.play, big=True).pack(side='left', padx=(10, 0))
+        self.ring_badge = ringview.Badge(foot, lambda: self.tabs.select(self.ring_tab), BG, (SERIF, SANS))
+        self.ring_badge.pack(side='left', padx=(0, 10))
+        # Packed from the right, the main button first, so a long status text gives way and never the buttons
+        GoldButton(foot, '⚔  BEGIN ADVENTURE', self.play, big=True).pack(side='right', padx=(10, 0))
+        GoldButton(foot, 'Save', self.save).pack(side='right', padx=4)
+        if paths.is_release():
+            GoldButton(foot, 'Set up game', self.set_up).pack(side='right', padx=4)
+        else:
+            GoldButton(foot, 'Choose game folder', self.pick_folder).pack(side='right', padx=4)
+        tk.Label(foot, textvariable=self.status, bg=BG, fg='#cfe3c8', anchor='w', justify='left', wraplength=190,
+                 font=(SANS, 9)).pack(side='left', fill='x', expand=True)
 
     # ---- screen tab behaviour -------------------------------------------------------------------------------------
     def aspect_changed(self):
@@ -289,7 +341,7 @@ class Launcher(tk.Tk):
         self.game_dir = Path(game_dir) if game_dir else None
         if self.game_dir:
             # A onefile exe unpacks ringfit.ini.example into sys._MEIPASS; from source it is in the repository root.
-            self.ini = settings.Ini.load(self.game_dir, example_dirs=(getattr(sys, '_MEIPASS', bundled_dir()),))
+            self.ini = settings.Ini.load(self.game_dir, example_dirs=(getattr(sys, '_MEIPASS', paths.root()),))
         else:
             self.ini = None      # the controls show the game's defaults until a folder is chosen
         source = self.ini or settings.Ini('', '')
@@ -316,7 +368,8 @@ class Launcher(tk.Tk):
         for name, _ in opt.BINDABLE:
             self.bind_labels[name].config(text=opt.describe_bind(source.get('bind_' + name)))
         self.status.set(f'Game: {self.game_dir}' if self.game_dir else
-                        'ringfit.exe not found: choose the game folder.')
+                        'Set the game up with your own copy to begin.' if paths.is_release() else
+                        f'{settings.GAME_EXE} not found: choose the game folder.')
 
     def collect(self):
         """Write every control into the Ini; returns an error text, or None."""
@@ -327,6 +380,8 @@ class Launcher(tk.Tk):
         size = f'{res[0]}x{res[1]}'
         self.ini.set('output_res', size)
         self.ini.set('window_size', size)
+        # The game draws at output_res only with this patch switched on (runtime/resolution.c res_init_ringfit)
+        self.ini.set('patch_output', int(size != opt.GAME_RES))
         for key, (kind, var, extra, default) in self.vars.items():
             if kind == 'bool':
                 self.ini.set(key, int(var.get()))
@@ -342,7 +397,7 @@ class Launcher(tk.Tk):
 
     def save(self):
         if not self.ini:
-            messagebox.showinfo(TITLE, 'Choose the game folder first.')
+            messagebox.showinfo(TITLE, self.no_game_text())
             return False
         error = self.collect()
         if error:
@@ -356,13 +411,35 @@ class Launcher(tk.Tk):
         self.status.set(f'Saved {self.ini.path.name}')
         return True
 
+    @staticmethod
+    def no_game_text():
+        return 'Set up the game first.' if paths.is_release() else 'Choose the game folder first.'
+
+    def set_up(self):
+        """The setup window. The monitor stops meanwhile: Windows cannot replace a ringfit.exe that runs."""
+        self.monitor.stop()
+        have = paths.is_release() and (paths.game_dir() / 'romfs' / 'index.json').is_file()
+
+        def done():
+            self.load(paths.game_dir())
+            self.watching = None
+            self.status.set('The game is ready. Begin your adventure!')
+
+        win = SetupWindow(self, have, done, (PANEL,))
+        win.geometry(f'+{self.winfo_rootx() + 40}+{self.winfo_rooty() + 140}')
+        win.bind('<Destroy>', lambda e: setattr(self, 'watching', None) if e.widget is win else None)
+        win.grab_set()
+
     def play(self):
+        if paths.is_release() and not self.game_dir:
+            return self.set_up()
         if not self.save():
             return
         exe = self.game_dir / settings.GAME_EXE
         if not exe.is_file():
             messagebox.showerror(TITLE, f'{exe} not found.')
             return
+        self.monitor.stop()     # before the game starts: only one program can hold a Joy-Con
         subprocess.Popen([str(exe)], cwd=str(self.game_dir))
         self.destroy()
 
@@ -378,14 +455,14 @@ class Launcher(tk.Tk):
     # ---- key bindings ----------------------------------------------------------------------------------------------
     def capture(self, name, label):
         if not self.ini:
-            messagebox.showinfo(TITLE, 'Choose the game folder first.')
+            messagebox.showinfo(TITLE, self.no_game_text())
             return
         win = tk.Toplevel(self, bg=PANEL)
         win.title(label)
         win.transient(self)
         win.resizable(False, False)
         ttk.Label(win, text=f'Press a key or mouse button for\n{label}', justify='center',
-                  font=('Georgia', 13, 'bold'), padding=30).pack()
+                  font=(SERIF, 13, 'bold'), padding=30).pack()
         ttk.Label(win, text='Esc cancels. F1, F8, F10 and F11 belong to the game.', style='Hint.TLabel').pack(
             pady=(0, 18))
         win.update_idletasks()
@@ -410,10 +487,9 @@ class Launcher(tk.Tk):
         win.bind('<Button>', lambda e: done(opt.MOUSE_BUTTONS.get(e.num)))
 
     def bind_key(self, name, key):
-        # pad:default keeps the controller's button; without it the line would unbind the pad too (docs/controls.md).
-        value = f'key:{key}, pad:default' if not name.startswith(('lstick', 'rstick', 'shake')) else f'key:{key}'
-        self.ini.set('bind_' + name, value)
-        self.bind_labels[name].config(text=opt.describe_bind(value))
+        # A key name alone keeps the controller's button (docs/controls.md, "Remapping")
+        self.ini.set('bind_' + name, key)
+        self.bind_labels[name].config(text=opt.describe_bind(key))
 
     def reset_bind(self, name):
         if self.ini:
@@ -427,16 +503,22 @@ class Launcher(tk.Tk):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=TITLE)
-    ap.add_argument('--game', help='folder with ringfit.exe (default: next to the launcher, or the newest build/<version>)')
+    ap.add_argument('--game', help=f'folder with {settings.GAME_EXE} (default: the one the setup built, the launcher\'s '
+                                   'own folder, or the newest build/<version>)')
     ap.add_argument('--selftest', action='store_true', help='open the window, build every tab and close')
     args = ap.parse_args(argv)
-    app = Launcher(settings.find_game_dir(args.game, bundled_dir()))
+    built = paths.game_dir()
+    if args.game or not paths.is_release():
+        game = settings.find_game_dir(args.game, paths.root())
+    else:
+        game = built if (built / settings.GAME_EXE).is_file() else None
+    app = Launcher(game)
     if args.selftest:
         app.update()
         for i in range(len(app.tabs.tabs())):
             app.tabs.select(i)
             app.update()
-        app.destroy()
+        app.close()
         print('launcher selftest ok')
         return 0
     app.mainloop()

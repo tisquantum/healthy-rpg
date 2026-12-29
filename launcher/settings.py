@@ -9,7 +9,7 @@ import os
 import re
 from pathlib import Path
 
-GAME_EXE = 'ringfit.exe'
+GAME_EXE = 'ringfit.exe' if os.name == 'nt' else 'ringfit'
 INI_NAME = 'ringfit.ini'
 EXAMPLE_NAME = 'ringfit.ini.example'
 
@@ -88,10 +88,22 @@ class Ini:
                     self.lines[i] = f'{key} = {value}'
                     break
             else:
-                if self.lines and self.lines[-1].strip():
-                    self.lines.append('')
-                self.lines.append(f'{key} = {value}')
+                self.insert(f'{key} = {value}', 'input' if key.startswith('bind_') else None)
         self.dirty = True
+
+    def insert(self, line, section):
+        """Add line below the last one of [section]; at the file's end without a section, or when the file has none of
+        that name. RecompLauncher looks for a key only in the section recomplauncher.json names."""
+        head = next((i for i, text in enumerate(self.lines) if text.strip().lower() == f'[{section}]'), None)
+        if head is None:
+            if self.lines and self.lines[-1].strip():
+                self.lines.append('')
+            self.lines.append(line)
+            return
+        end = next((i for i in range(head + 1, len(self.lines)) if self.lines[i].startswith('[')), len(self.lines))
+        while end > head + 1 and not self.lines[end - 1].strip():
+            end -= 1
+        self.lines.insert(end, line)
 
     def unset(self, key):
         """Back to the game's default: every active line of key is commented out, so the file still names the key."""

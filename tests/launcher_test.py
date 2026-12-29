@@ -1,13 +1,16 @@
 """The launcher's ringfit.ini editing and option tables: python tests/launcher_test.py"""
+import contextlib
+import io
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from launcher import options as opt      # noqa: E402
-from launcher import settings            # noqa: E402
+from launcher import prepare, ringview, settings, setupwin   # noqa: E402
 
 EXAMPLE = '# window_size = 1920x1080\n# fullscreen = 0\n[input]\n# bind_a = key:e\nlang = en-US\n'
 
@@ -76,6 +79,101 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(opt.describe_bind(None), 'Default')
         self.assertEqual(opt.describe_bind('key:e, pad:default'), 'E')
         self.assertEqual(opt.describe_bind('none'), 'Unbound')
+
+
+class SectionTest(unittest.TestCase):
+    def test_a_new_binding_goes_into_the_input_section(self):
+        ini = settings.Ini('x.ini', '[input]\n# rumble = 1\n\n[mods]\n# mods_dir = mods\n')
+        ini.set('bind_zr', 'space')
+        self.assertEqual(ini.lines, ['[input]', '# rumble = 1', 'bind_zr = space', '', '[mods]', '# mods_dir = mods'])
+
+    def test_bare_names_are_keys(self):
+        self.assertEqual(opt.describe_bind('e, space'), 'E, space')
+        self.assertEqual(opt.describe_bind('key:e, pad:default'), 'E')
+        self.assertEqual(opt.describe_bind('none'), 'Unbound')
+        self.assertEqual(opt.describe_bind('pad:east'), 'Custom')
+
+
+LINE = 'joycon left=ready right=ready ring=on flex=0.500 tilt=-12.5 lbuttons=400000 rbuttons=1'
+
+
+class RingTest(unittest.TestCase):
+    def test_parse(self):
+        s = ringview.parse('joycon left=busy right=ready ring=on flex=1.7 tilt=-12.5 lbuttons=0 rbuttons=101')
+        self.assertEqual((s.left, s.right, s.ring, s.flex, s.tilt), ('busy', 'ready', 'on', 1.0, -12.5))
+        self.assertEqual(s.buttons, ('A', 'ZL'))
+        self.assertTrue(s.ring_ready)
+        self.assertEqual(ringview.parse('joycon off').source, 'off')
+        for bad in ('', 'usage: ringfit', 'joycon left=ready', LINE.replace('ready', 'magic'), LINE.replace('0.500', 'nan')):
+            self.assertIsNone(ringview.parse(bad))
+
+    def test_advice(self):
+        def ring(line):
+            return ringview.advice(ringview.parse(line))[1][1]
+        self.assertEqual(ring(LINE), 'on')
+        self.assertEqual(ring(LINE.replace('ring=on', 'ring=absent')), 'wait')
+        self.assertEqual(ring(LINE.replace('right=ready', 'right=none')), 'off')
+        for source in ('off', 'no_game', 'failed'):
+            self.assertEqual(len(ringview.advice(ringview.Status(source=source))), 1)
+
+    def test_monitor(self):
+        """A stand-in for ringfit.exe: prints a line, waits for stdin to close, as joycon_status_main does."""
+        m = ringview.Monitor()
+        m.start(Path('nowhere') / 'ringfit.exe')
+        self.assertEqual(m.status.source, 'no_game')
+        code = f"import sys; print({LINE!r}, flush=True); sys.stdin.read()"
+        with tempfile.TemporaryDirectory() as d:
+            real = ringview.subprocess.Popen
+            started = []
+
+            def popen(args, **kw):
+                started.append(real([sys.executable, '-c', code], **kw))
+                return started[-1]
+            exe = Path(d) / 'ringfit.exe'
+            exe.write_text('')
+            with unittest.mock.patch.object(ringview.subprocess, 'Popen', popen):
+                m.start(exe)
+            self.assertTrue(ringview.wait_for(m, 10, lambda s: s.ring == 'on').ring_ready)
+            m.stop()
+            self.assertEqual(started[0].poll(), 0)   # it ended by itself, not killed
+
+
+class SetupTest(unittest.TestCase):
+    def test_lines(self):
+        self.assertEqual(setupwin.read_line('progress 0.42 Compiling the game\n'), ('progress', 0.42, 'Compiling the game'))
+        self.assertEqual(setupwin.read_line('wrong-input update Choose 1.2.0.'), ('error', 'update', 'Choose 1.2.0.'))
+        self.assertEqual(setupwin.read_line('Not enough space'), ('text', None, 'Not enough space'))
+        self.assertEqual(setupwin.command({'game': 'a b.nup', 'update': ''})[-1], '--game=a b.nup')
+
+    def test_progress_never_goes_back(self):
+        out = io.StringIO()
+        lines = prepare.Lines(out)
+        for value in (0.1, 0.5, 0.3, 0.3, 1):
+            lines(value, 'x')
+        self.assertEqual(out.getvalue().split('\n')[:-1],
+                         ['progress 0.10 x', 'progress 0.50 x', 'progress 1.00 x'])
+
+    def test_first_settings_avoid_languages_without_fonts(self):
+        with tempfile.TemporaryDirectory() as d:
+            ini, example = Path(d) / 'ringfit.ini', Path(d) / 'example'
+            example.write_text(EXAMPLE.replace('lang = en-US', '# lang = de'), encoding='utf-8')
+            for locale, fonts, want in (('ko-KR', False, 'en-US'), ('zh_TW.UTF-8', False, 'en-US'),
+                                        ('ko-KR', True, None), ('de-DE', False, None), ('', False, None)):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    prepare.first_settings(ini, example, locale, fonts)
+                self.assertEqual(settings.Ini.load(d).get('lang'), want)
+
+    def test_built_needs_this_release(self):
+        with tempfile.TemporaryDirectory() as d:
+            game = Path(d)
+            prepare.game_exe(game).write_bytes(b'exe')
+            (game / 'romfs-index.bin').write_bytes(b'')
+            (game / prepare.STATE).write_text('{"release": "1.0+abc", "exe_size": 3}')
+            self.assertTrue(prepare.built(game, '1.0+abc'))
+            self.assertFalse(prepare.built(game, '1.1+def'))
+            prepare.game_exe(game).write_bytes(b'cut')
+            (game / prepare.STATE).write_text('{"release": "1.0+abc", "exe_size": 9}')
+            self.assertFalse(prepare.built(game, '1.0+abc'))
 
 
 if __name__ == '__main__':

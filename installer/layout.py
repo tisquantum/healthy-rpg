@@ -58,9 +58,12 @@ KIT_ITEMS = ('python', 'llvm', 'runtime', 'bin', 'recomp', 'tools', 'data', 'ins
 TEMP_IN_DEST = Path('build-cache', 'work') if WIN else Path('.setup-temp')
 
 
+RING_FIT = {'1.2.0': 'rfa120'}   # Ring Fit Adventure's versions, whose names do not follow from the number
+
+
 def version_tag(version):
     """'1.4.3' -> 'v143': the version name of build_game.py, make_romfs_patches.py and the patch tables."""
-    return 'v' + version.replace('.', '')
+    return RING_FIT.get(version) or 'v' + version.replace('.', '')
 
 
 @dataclass(frozen=True)

@@ -112,16 +112,39 @@ def replace_file(src, dst):
     os.replace(tmp, dst)
 
 
+def descendants(pid):
+    """The processes pid started, and theirs, from /proc (Linux)."""
+    children = {}
+    for stat in Path('/proc').glob('[0-9]*/stat'):
+        try:
+            parent = int(stat.read_text(errors='replace').rpartition(')')[2].split()[1])
+        except (OSError, ValueError, IndexError):   # it ended meanwhile
+            continue
+        children.setdefault(parent, []).append(int(stat.parent.name))
+    found, look = [], [pid]
+    while look:
+        kids = children.get(look.pop(), [])
+        found += kids
+        look += kids
+    return found
+
+
 def kill_tree(proc):
     if proc.poll() is not None:
         return
     if os.name == 'nt':
         subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], capture_output=True)
         return
-    try:   # run_tool starts each tool in a session of its own: the group holds ninja, clang and the game
+    below = descendants(proc.pid)   # ninja gives each compiler a process group of its own
+    try:   # the group of a tool that run_tool gave a session of its own; there is none by this number otherwise
         os.killpg(proc.pid, signal.SIGKILL)
     except OSError:
         proc.kill()
+    for pid in below:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
 
 
 def linux_glibc():
@@ -160,7 +183,8 @@ def link_output_locked(log):
 
 def run_tool(ctx, step, script, args, parse=None, cwd=None):
     """Run a tool script with the bundled Python. Its output goes to <temp>/logs/<step>-<script>.log and, line by line,
-    to parse(line). Returns (exit code, log path)."""
+    to parse(line). Returns (exit code, log path). On Linux the tool gets a session of its own, unless ctx.own_session is
+    False: launcher/prepare.py's caller cancels by killing the setup's process group, and the tool has to be in it."""
     logs = ctx.temp / 'logs'
     logs.mkdir(parents=True, exist_ok=True)
     log = logs / f'{step}-{Path(script).stem}.log'
@@ -170,7 +194,7 @@ def run_tool(ctx, step, script, args, parse=None, cwd=None):
     with open(log, 'w', encoding='utf-8', newline='\n') as out:
         proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd or ctx.layout.root,
                                 env=env, text=True, encoding='utf-8', errors='replace', bufsize=1,
-                                start_new_session=os.name != 'nt')
+                                start_new_session=os.name != 'nt' and getattr(ctx, 'own_session', True))
         try:
             for line in proc.stdout:
                 out.write(line)

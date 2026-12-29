@@ -1,8 +1,10 @@
 """The launcher's ringfit.ini editing and option tables: python tests/launcher_test.py"""
 import contextlib
 import io
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -162,6 +164,25 @@ class SetupTest(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     prepare.first_settings(ini, example, locale, fonts)
                 self.assertEqual(settings.Ini.load(d).get('lang'), want)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'process groups')
+    def test_a_cancel_ends_the_tools_too(self):
+        from installer import steps
+        nested = 'import subprocess, sys; subprocess.Popen(["sleep", "60"], start_new_session=True); ' \
+                 'print("up", flush=True); subprocess.run(["sleep", "60"])'
+        for own in (False, True):
+            p = subprocess.Popen([sys.executable, '-c', nested], stdout=subprocess.PIPE, start_new_session=own)
+            p.stdout.readline()
+            time.sleep(0.2)
+            below = steps.descendants(p.pid)
+            self.assertEqual(len(below), 2)
+            steps.kill_tree(p)
+            p.wait(5)
+            p.stdout.close()
+            time.sleep(0.3)
+            running = [q for q in below if Path(f'/proc/{q}/stat').exists()
+                       and Path(f'/proc/{q}/stat').read_text().rpartition(')')[2].split()[0] != 'Z']
+            self.assertEqual(running, [])
 
     def test_built_needs_this_release(self):
         with tempfile.TemporaryDirectory() as d:

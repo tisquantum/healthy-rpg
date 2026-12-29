@@ -187,7 +187,7 @@ def prepare(args, lines):
 
     lines(CHECK, 'Checking this PC')
     rep = make_reporter(lines, build / 'logs' / 'setup.log')
-    ctx = SimpleNamespace(layout=layout, dest=game, temp=build, reporter=rep, options=args, host=None,
+    ctx = SimpleNamespace(layout=layout, dest=game, temp=build, reporter=rep, options=args, host=None, own_session=False,
                           state={'version': VERSION, 'steps': {}}, keys={'extract': expected['romfs']['sha256']})
     try:
         try:

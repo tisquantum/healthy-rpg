@@ -52,7 +52,7 @@ These come from the *Tears of the Kingdom* port. They are not checked against Ri
 - **The old installer window** (`installer/`) still expects TotK's base game and its 1.1.0, 1.2.1 or 1.4.3 updates. Releases use the launcher's own setup and only some of its build steps.
 - **NVIDIA DLSS / DLAA.** Its G-buffer and motion-vector patches were written for TotK.
 - **Mods, Atmosphère cheats and quick save** ([docs/mods.md](docs/mods.md), [docs/cheats.md](docs/cheats.md)). Quick save is written for TotK 1.4.3.
-- **Linux.** The release scripts exist from the TotK port; Ring Fit has not been verified there, and the Joy-Con reader is written for Windows.
+- **Linux.** The AppImage builds the game and the game starts and draws, checked under WSL (Ubuntu 22.04) with software rendering only. Not checked: a real graphics card, a Steam Deck, and real Joy-Cons or a Ring-Con. The Joy-Con reader needs read and write access to the controllers' `/dev/hidraw*` files, which some distributions give only with a udev rule (often in a `steam-devices` package).
 - Parts of [docs/building.md](docs/building.md), [docs/installer.md](docs/installer.md) and [docs/architecture.md](docs/architecture.md) still describe TotK.
 
 ## Languages

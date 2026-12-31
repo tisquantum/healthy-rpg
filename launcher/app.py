@@ -97,6 +97,7 @@ class Launcher(tk.Tk):
         self.ini = None
         self.vars = {}
         self.bind_labels = {}
+        self.bind_pads = {}
         self.style_widgets()
         Banner(self).pack(fill='x')
         self.status = tk.StringVar()
@@ -253,12 +254,13 @@ class Launcher(tk.Tk):
         self.choice(p, 1, 'Button layout', 'pad_layout', opt.PAD_LAYOUTS, 'auto', 'Which face button is A')
         self.choice(p, 2, 'Button prompts', 'prompts', opt.PROMPTS, 'nintendo', 'The icons the game shows')
         self.toggle(p, 3, 'Motion controls', 'motion', True)
-        self.toggle(p, 4, 'Vibration', 'rumble', True)
-        self.slider(p, 5, 'Vibration strength', 'rumble_strength', 0, 300, 130, '%')
-        self.slider(p, 6, 'Stick dead zone', 'stick_deadzone', 0, 50, 8, '%', 'Raise it if a stick drifts')
-        self.slider(p, 7, 'Camera speed', 'stick_sens', 0.1, 3.0, 1.0)
-        self.heading(p, 8, 'Mouse')
-        self.choice(p, 9, 'Mouse camera', 'mouse_mode', opt.MOUSE_MODES, 'direct')
+        self.toggle(p, 4, 'Move ring with gyro', 'ring_gyro', False, 'Instead of the right stick, without a real ring')
+        self.toggle(p, 5, 'Vibration', 'rumble', True)
+        self.slider(p, 6, 'Vibration strength', 'rumble_strength', 0, 300, 130, '%')
+        self.slider(p, 7, 'Stick dead zone', 'stick_deadzone', 0, 50, 8, '%', 'Raise it if a stick drifts')
+        self.slider(p, 8, 'Camera speed', 'stick_sens', 0.1, 3.0, 1.0)
+        self.heading(p, 9, 'Mouse')
+        self.choice(p, 10, 'Mouse camera', 'mouse_mode', opt.MOUSE_MODES, 'direct')
 
     def build_ring(self):
         p = self.ring_tab
@@ -272,14 +274,14 @@ class Launcher(tk.Tk):
         self.toggle(p, 4, 'Invert squeeze and pull', 'ringcon_invert', False, 'For a real Ring-Con reading backwards')
         self.toggle(p, 5, 'Heart-rate camera', 'ir', True, 'Right Joy-Con IR camera')
         ttk.Label(p, style='Hint.TLabel', wraplength=700, justify='left',
-                  text='With no Joy-Cons paired the ring is emulated: ZR squeezes it and ZL pulls it.').grid(
+                  text='Without Joy-Cons, the right stick or mouse moves the ring, ZR squeezes and ZL pulls.').grid(
             row=6, column=0, columnspan=3, sticky='w', pady=(8, 0))
 
     def build_keys(self):
         p = self.keys_tab
         ttk.Label(p, style='Hint.TLabel',
-                  text='Keyboard and mouse. Press Set, then the key or mouse button. '
-                       'The controller keeps its own buttons.').grid(row=0, column=0, columnspan=4, sticky='w')
+                  text='Press Set, then the key or mouse button. The list picks the controller\'s button, trigger or '
+                       'stick direction; Default follows the button layout.', wraplength=700).grid(row=0, column=0, columnspan=4, sticky='w')
         canvas = tk.Canvas(p, bg=PANEL, highlightthickness=0, height=330)
         bar = ttk.Scrollbar(p, orient='vertical', command=canvas.yview)
         inner = ttk.Frame(canvas)
@@ -297,14 +299,22 @@ class Launcher(tk.Tk):
         canvas.bind('<Leave>', lambda e: [canvas.unbind_all(k) for k in wheel])
         for i, (name, label) in enumerate(opt.BINDABLE):
             ttk.Label(inner, text=label, width=18).grid(row=i, column=0, sticky='w', pady=3)
-            value = ttk.Label(inner, width=22, foreground=LEAF_DK)
+            value = ttk.Label(inner, width=15, foreground=LEAF_DK)
             value.grid(row=i, column=1, sticky='w')
             self.bind_labels[name] = value
             ttk.Button(inner, text='Set', style='Key.TButton', width=6,
                        command=lambda n=name, lb=label: self.capture(n, lb)).grid(row=i, column=2, padx=4)
             ttk.Button(inner, text='Reset', style='Key.TButton', width=6,
-                       command=lambda n=name: self.reset_bind(n)).grid(row=i, column=3, padx=4)
-        ttk.Button(p, text='Reset all keys', style='Key.TButton', command=self.reset_all_binds).grid(
+                       command=lambda n=name: self.reset_bind(n)).grid(row=i, column=4, padx=4)
+            box = ttk.Combobox(inner, state='readonly', width=19, values=list(opt.PAD_INPUTS.values()))
+            box.grid(row=i, column=3, padx=4)
+            box.bind('<<ComboboxSelected>>', lambda e, n=name: self.bind_pad(n))
+            # The wheel scrolls the page; over a list it would change the binding
+            for event in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
+                box.bind(event, lambda e: [wheel[k](e) for k in wheel if k == '<MouseWheel>' or k[-2] == str(e.num)]
+                         and 'break')
+            self.bind_pads[name] = box
+        ttk.Button(p, text='Reset all bindings', style='Key.TButton', command=self.reset_all_binds).grid(
             row=2, column=0, sticky='w', pady=(10, 0))
 
     def build_footer(self):
@@ -366,7 +376,7 @@ class Launcher(tk.Tk):
         self.aspect_var.set(opt.aspect_of(res))
         self.res_box.config(values=opt.RESOLUTIONS.get(self.aspect_var.get(), []))
         for name, _ in opt.BINDABLE:
-            self.bind_labels[name].config(text=opt.describe_bind(source.get('bind_' + name)))
+            self.show_bind(name, source.get('bind_' + name))
         self.status.set(f'Game: {self.game_dir}' if self.game_dir else
                         'Set the game up with your own copy to begin.' if paths.is_release() else
                         f'{settings.GAME_EXE} not found: choose the game folder.')
@@ -487,14 +497,34 @@ class Launcher(tk.Tk):
         win.bind('<Button>', lambda e: done(opt.MOUSE_BUTTONS.get(e.num)))
 
     def bind_key(self, name, key):
-        # A key name alone keeps the controller's button (docs/controls.md, "Remapping")
-        self.ini.set('bind_' + name, key)
-        self.bind_labels[name].config(text=opt.describe_bind(key))
+        self.write_bind(name, [key], opt.split_bind(name, self.ini.get('bind_' + name))[1])
+
+    def bind_pad(self, name):
+        chosen = self.bind_pads[name].get()
+        if not self.ini:
+            self.show_bind(name, None)
+            messagebox.showinfo(TITLE, self.no_game_text())
+            return
+        pad = next(k for k, v in opt.PAD_INPUTS.items() if v == chosen)
+        pads = {'default': None, 'none': []}.get(pad, [pad])
+        self.write_bind(name, opt.split_bind(name, self.ini.get('bind_' + name))[0], pads)
+
+    def write_bind(self, name, keys, pads):
+        line = opt.join_bind(name, keys, pads)
+        if line is None:
+            self.ini.unset('bind_' + name)
+        else:
+            self.ini.set('bind_' + name, line)
+        self.show_bind(name, line)
+
+    def show_bind(self, name, line):
+        self.bind_labels[name].config(text=opt.describe_keys(name, line))
+        self.bind_pads[name].set(opt.describe_pads(name, line))
 
     def reset_bind(self, name):
         if self.ini:
             self.ini.unset('bind_' + name)
-            self.bind_labels[name].config(text='Default')
+            self.show_bind(name, None)
 
     def reset_all_binds(self):
         for name, _ in opt.BINDABLE:

@@ -378,6 +378,30 @@ static int input_script_mouse_recent(void) {
     return script_mouse_at && now - script_mouse_at < 100000000ull;
 }
 
+static volatile int32_t mouse_ring;   // input_mouse_ring
+static double ring_mouse[2];          // the ring's position from the mouse, stick units; under `lock`
+static int ring_mouse_script;         // a script's MOUSE lines put it there: kept without a captured cursor
+void input_mouse_ring(int on) { __atomic_store_n(&mouse_ring, on, __ATOMIC_RELAXED); }
+
+static void ring_mouse_centre(void) { ring_mouse[0] = ring_mouse[1] = 0, ring_mouse_script = 0; }
+
+// The mouse as the emulated ring's position. It returns to the centre when the cursor is released. Under `lock`.
+static void mouse_ring_stick(int32_t out[2]) {
+    int32_t dx, dy;
+    ikb_mouse_take(&dx, &dy);
+    if (!ikb_captured()) {
+        dx = dy = 0;
+        if (!ring_mouse_script) ring_mouse_centre();
+    }
+    if (dx || dy) ring_mouse_script = 0;
+    if (script_mouse[0] || script_mouse[1]) ring_mouse_script = 1;
+    dx += script_mouse[0], dy += script_mouse[1];
+    script_mouse[0] = script_mouse[1] = 0;
+    input_ring_mouse(dx, dy, mouse_sens_get(), ring_mouse);
+    out[0] = (int32_t)lround(ring_mouse[0]);
+    out[1] = (int32_t)lround(ring_mouse[1]);
+}
+
 // Selector 1 is a radial wheel, 2..4 are distinct horizontal quick lists; only a wheel retains a virtual cursor.
 // Under `lock`.
 static void mouse_camera(int32_t out[2], int selector) {
@@ -410,6 +434,13 @@ static void mouse_camera(int32_t out[2], int selector) {
         frame = ~0ull;
         return;   // the camera update takes the raw counts itself, once, outside the HID stick path
     }
+    if (__atomic_load_n(&mouse_ring, __ATOMIC_RELAXED)) {
+        held[0] = held[1] = 0;
+        frame = ~0ull;
+        mouse_ring_stick(out);
+        return;
+    }
+    ring_mouse_centre();
     // A script's MOUSE lines move the stick as the mouse does, captured or not (in direct mode the camera hook takes
     // them, input_direct_mouse_sample): for 100 ms after one the stick is the mouse's, as while captured
     int scripted = input_script_mouse_recent();
@@ -806,6 +837,17 @@ static void wheel_route(uint64_t *bp, int32_t sl[2], int32_t sr[2]) {
     else pick(&sl[0], &sl[1], 0, v);
 }
 
+// Under lock, state 1: how far the open gamepad's sticks are pushed in each direction after their dead zones, 0..32767,
+// into level[PAD_LS_LEFT..PAD_RS_DOWN] (left, up, right, down of each stick).
+static void pad_stick_levels(int32_t level[PAD_COUNT]) {
+    for (int s = 0; s < 2; s++) {
+        int32_t v[2], *d = &level[s ? PAD_RS_LEFT : PAD_LS_LEFT];
+        stick(s ? SDL_GAMEPAD_AXIS_RIGHTX : SDL_GAMEPAD_AXIS_LEFTX, s ? SDL_GAMEPAD_AXIS_RIGHTY : SDL_GAMEPAD_AXIS_LEFTY,
+              stick_dead_get(s), v);
+        d[0] = v[0] < 0 ? -v[0] : 0, d[1] = v[1] > 0 ? v[1] : 0, d[2] = v[0] > 0 ? v[0] : 0, d[3] = v[1] < 0 ? -v[1] : 0;
+    }
+}
+
 // Under lock, state 1: the open gamepad's inputs by position (pd[PAD_*] != 0 held); 0 without a connected gamepad.
 static int pad_physical(uint8_t pd[PAD_COUNT]) {
     if ((!pad || !SDL_GamepadConnected(pad) || pad_hidden) && plat_now_ns() / 1000000u >= next_scan) { next_scan = plat_now_ns() / 1000000u + RESCAN_MS; scan_pads(); }
@@ -814,7 +856,10 @@ static int pad_physical(uint8_t pd[PAD_COUNT]) {
     for (int p = PAD_SOUTH; p < PAD_ZL; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);
     pd[PAD_ZL] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_ON;
     pd[PAD_ZR] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_ON;
-    for (int p = PAD_ZR + 1; p < PAD_COUNT; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);   // false without paddles or touchpad
+    for (int p = PAD_ZR + 1; p <= PAD_TOUCHPAD; p++) pd[p] = SDL_GetGamepadButton(pad, pad_sdl[p]);   // false without paddles or touchpad
+    int32_t level[PAD_COUNT] = {0};
+    pad_stick_levels(level);
+    for (int p = PAD_LS_LEFT; p < PAD_COUNT; p++) pd[p] = level[p] > STICK_MAX / 2;   // held from half way, as the triggers
     return 1;
 }
 
@@ -838,8 +883,14 @@ static int pad_read(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
     trigger_seen[0] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
     trigger_seen[1] = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
     *b |= input_map_pad_buttons(pd, pad_layout_get());
-    stick(SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, stick_dead_get(0), sl);
-    stick(SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, stick_dead_get(1), sr);
+    // The sticks' directions take any input: another stick or a trigger as far as it is pressed, a button all the way
+    enum { TRIGGER_REST = STICK_MAX * 8 / 100 };   // a trigger's own dead zone
+    int32_t level[PAD_COUNT];
+    for (int p = 0; p < PAD_COUNT; p++) level[p] = pd[p] ? STICK_MAX : 0;
+    for (int t = 0; t < 2; t++) level[t ? PAD_ZR : PAD_ZL] = trigger_seen[t] > TRIGGER_REST ? trigger_seen[t] : 0;
+    pad_stick_levels(level);
+    input_map_pad_stick(level, pad_layout_get(), 0, sl);
+    input_map_pad_stick(level, pad_layout_get(), 1, sr);
     return 1;
 }
 
@@ -987,6 +1038,7 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     if (!state) start();
     if (state > 0) {
         binds_refresh();
+        int shake_held = 0;
         if (state == 1) pad_read(&b, sl, sr);
         int pad_used = b || abs(sl[0]) > PAD_USED || abs(sl[1]) > PAD_USED || abs(sr[0]) > PAD_USED ||
                        abs(sr[1]) > PAD_USED, kbm_used = 0;
@@ -1054,27 +1106,31 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
             // horse and turns menu tabs, the D-pad does other things too, and then the mouse stays on the camera.
             // Before the screens were read (the menu cursor off) the buttons alone decide, as before.
             if (selector && menu_cursor_shortcut() == 0) selector = 0;
+            // The stick and the arrow keys take the emulated ring over from the mouse, and a right stick click centres it
+            if (sr[0] || sr[1] || b >> B_STICK_R & 1) ring_mouse_centre();
             mouse_camera(k, selector);
             // On the map the left stick moves the cursor and the right one zooms: the mouse moves the cursor there
             // (the scroll wheel zooms, wheel_route)
             if (menu_cursor_map()) pick(&sl[0], &sl[1], k[0], k[1]);
             else pick(&sr[0], &sr[1], k[0], k[1]);
-            int32_t shake = shake_stick(input_map_held(down, B_SHAKE));
-            if (shake) sr[0] = shake, sr[1] = 0;
+            shake_held = input_map_held(down, B_SHAKE);
             // A mouse shake (mouse_direct.c) moves the stick with the mouse, side by side, and lets go when it rests
-            else if (input_direct_mouse_shake()) sr[0] = input_direct_mouse_shake() * STICK_MAX, sr[1] = 0;
+            if (input_direct_mouse_shake()) sr[0] = input_direct_mouse_shake() * STICK_MAX, sr[1] = 0;
             static uint32_t travel_seen;
             uint32_t travel = ikb_mouse_travel();
             if (travel - travel_seen >= MOUSE_USED) kbm_used = 1;
             travel_seen = travel;
         }
+        if (state == 1) shake_held |= input_map_pad_held(pad_seen, pad_layout_get(), B_SHAKE);
+        int32_t shake = shake_stick(shake_held);
+        if (shake) sr[0] = shake, sr[1] = 0;
         // A press or a full-way stick on the pad wins over keys held in the same poll: the player picked it up
         if (pad_used) __atomic_store_n(&g_kbm_last, 0, __ATOMIC_RELAXED);
         else if (kbm_used) __atomic_store_n(&g_kbm_last, 1, __ATOMIC_RELAXED);
     }
     // Without the keyboard and mouse poll above (RFA_INPUT=none in scripted runs, or the window in the background), a
     // script's MOUSE lines still move the right stick wherever the mouse would (mouse_camera)
-    if (!(state > 0 && ikb_foreground()) && input_script_mouse_recent() && !input_direct_mouse_active()) {
+    if (!(state > 0 && ikb_foreground()) && (input_script_mouse_recent() || ring_mouse_script) && !input_direct_mouse_active()) {
         int32_t k[2];
         mouse_camera(k, 0);
         pick(&sr[0], &sr[1], k[0], k[1]);

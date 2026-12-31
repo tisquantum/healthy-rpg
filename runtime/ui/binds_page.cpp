@@ -22,7 +22,7 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static_assert(UI_BIND_SHAKE - UI_BIND_A == ACTION_COUNT - 1 && B_SHAKE == ACTION_COUNT - 1, "UI_BIND_* follow the actions");
 static_assert(UI_BIND_DESC_MINUS - UI_BIND_DESC_A == B_MINUS, "UI_BIND_DESC_* follow the actions");
 static_assert(UI_KEY_PAGEDOWN - UI_KEY_SPACE == KEY_PAGEDOWN - KEY_SPACE, "UI_KEY_* follow the key ids");
-static_assert(UI_PAD_TOUCHPAD - UI_PAD_SOUTH == PAD_TOUCHPAD - PAD_SOUTH && PAD_TOUCHPAD == PAD_COUNT - 1,
+static_assert(UI_PAD_RS_DOWN - UI_PAD_SOUTH == PAD_RS_DOWN - PAD_SOUTH && PAD_RS_DOWN == PAD_COUNT - 1,
               "UI_PAD_* follow the pad ids");
 
 enum { CAPTURE_SECONDS = 5 };
@@ -186,13 +186,11 @@ static void reset_binds(void) {
 static void row_action(int a, const InputMap &m, int layout) {
     uint8_t k[INPUT_BINDING_MAX], p[INPUT_PAD_BINDING_MAX];
     int nk = input_map_keys_of(&m, a, k, INPUT_BINDING_MAX);
-    int np = a < B_SL_LEFT ? input_map_pads_of(&m, a, layout, p, INPUT_PAD_BINDING_MAX) : 0;
+    int np = input_map_pads_of(&m, a, layout, p, INPUT_PAD_BINDING_MAX);
     char b0[48], b1[48];
     const char *cells[3] = {nk > 0 ? key_label(k[0], b0, sizeof b0) : "", nk > 1 ? key_label(k[1], b1, sizeof b1) : "",
-                            a >= B_SL_LEFT ? menu_text(a <= B_SL_DOWN ? UI_PAD_LSTICK : UI_PAD_RSTICK)
-                            : np           ? pad_label(p[0])
-                                           : ""};
-    const bool enabled[3] = {true, true, a < B_SL_LEFT};   // the sticks stay sticks (and the shake is the right stick's)
+                            np ? pad_label(p[0]) : ""};
+    const bool enabled[3] = {true, true, true};
     char key[32];
     snprintf(key, sizeof key, "BIND_%s", input_action_name(a));
     const char *note = g_note_action == a && plat_now_ns() < g_note_until ? g_note : nullptr;
@@ -288,7 +286,7 @@ void binds_rows(float scale) {
     for (int a : kMove) row_action(a, m, layout);
     opt_group(UI_BINDS_GROUP_CAMERA);
     for (int a : kCamera) row_action(a, m, layout);
-    row_action(B_SHAKE, m, layout);   // keys only; its controller cell shows the right stick, which the pad shakes itself
+    row_action(B_SHAKE, m, layout);
     ImGui::Dummy(ImVec2(0, 6 * scale));
     g_reset_asked = opt_button("##binds_reset", UI_BINDS_RESET, UI_BINDS_RESET_DESC);
 }

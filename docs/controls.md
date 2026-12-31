@@ -51,17 +51,19 @@ Without a real Joy-Con the port answers the game's motion sensors from the contr
 |---|---|---|
 | Squeeze the ring | F, X | right trigger (ZR) |
 | Pull the ring | right mouse button, Z | left trigger (ZL) |
-| Tilt the ring: up raises it overhead, down lowers it (face up, also lying flat), left and right turn it up to 60 degrees towards that side | arrow keys | right stick |
+| Tilt the ring: up raises it overhead, down lowers it (face up, also lying flat), left and right turn it up to 60 degrees towards that side | arrow keys, or the mouse | right stick |
 | Jog in place (the stride rate follows how far the stick is pushed) | W, or Q for full speed | left stick forward, or L (full speed) |
 | Squat, or raise a knee | Left Ctrl | left stick click |
 | Move through the menus (the right Joy-Con's stick) | W A S D, or 1 2 3 4 for left, up, right and down | left stick or D-pad |
 
-The mouse acts as the right stick and so tilts the ring: the direct mouse mode (`mouse_mode = direct`, the default) needs camera hooks that exist only in the TotK patch sets, and `rfa120` has none, so the port falls back to stick emulation.
+The position of the stick or the mouse is the position of the ring, without a sensor in between, so nothing drifts and nothing needs calibrating. Letting go of the stick or the arrow keys brings the ring back in front. The mouse leaves it where it was moved: about 800 counts at `mouse_sens = 1` go from the centre to the end, and a right stick click (C), the stick, the arrow keys or releasing the cursor centre it. `mouse_mode` makes no difference here.
+
+A gamepad with a gyro (DualSense, Switch Pro Controller) moves the ring with its right stick too. `ring_gyro = 1` uses its motion instead of the stick.
 
 The setup steps work from the emulation:
 
 - The Attachment Guide waits for a button on each Joy-Con. The controls answer for both.
-- "Place the Ring-Con on a flat surface" waits for the ring face up: pull the right stick down (or press the down arrow).
+- "Place the Ring-Con on a flat surface" waits for the ring face up and still for five seconds: hold the right stick or the down arrow all the way down, or move the mouse down and leave it. A thumb's small movements do not restart the wait.
 - The leg strap step wants the left Joy-Con upright for 100 frames; the emulated one stands upright until you jog.
 - Without a real ring the game still needs a Ring-Con on the rail. `ringcon = 1` (the default) puts the emulated one there.
 
@@ -112,20 +114,22 @@ The Minus+Plus combination never reaches the game. In the menu the arrow keys, t
 
 ## Remapping
 
-The *Controls* tab of the settings menu lists every Switch button, the stick directions the keys drive and the shake key, each with two key cells and a controller cell. Select a cell, press A or Enter, then press the new key, mouse button or controller button; Esc or five seconds without a press cancel, and a controller button cancels a key cell. Delete, Backspace or X clears the selected cell. A key another action has moves to the new one; a controller button swaps with the one it replaces. The launcher's *Key Bindings* tab edits the keyboard side of the same lines.
+The *Controls* tab of the settings menu lists every Switch button, the stick directions the keys drive and the shake key, each with two key cells and a controller cell. Select a cell, press A or Enter, then press the new key, mouse button or controller button; Esc or five seconds without a press cancel, and a controller button cancels a key cell. Delete, Backspace or X clears the selected cell. A key another action has moves to the new one; a controller button swaps with the one it replaces. The launcher's *Key Bindings* tab edits the same lines, with a list for the controller's input.
 
 The tab writes one `ringfit.ini` line per Switch button or stick direction: `bind_<button> = <entry>, <entry>, ...`.
 
-- The button is `A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LCLICK RCLICK`, a stick direction (`LSTICK_LEFT LSTICK_UP LSTICK_RIGHT LSTICK_DOWN` for the left stick, `RSTICK_...` for the right) or `SHAKE` (keys only).
+- The button is `A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LCLICK RCLICK`, a stick direction (`LSTICK_LEFT LSTICK_UP LSTICK_RIGHT LSTICK_DOWN` for the left stick, `RSTICK_...` for the right) or `SHAKE`.
 - An entry is `pad:<name>` or `key:<name>`.
-- Pad names: `south east west north l r zl zr start back lstick rstick dpad_left dpad_up dpad_right dpad_down lpaddle1 rpaddle1 lpaddle2 rpaddle2 touchpad`. The paddles are the back buttons of an Xbox Elite, DualSense Edge or Steam Controller; `touchpad` is the touchpad click of a DualSense or DualShock 4.
+- Pad names: `south east west north l r zl zr start back lstick rstick dpad_left dpad_up dpad_right dpad_down lpaddle1 rpaddle1 lpaddle2 rpaddle2 touchpad`, and the sticks' directions `lstick_up lstick_down lstick_left lstick_right rstick_up rstick_down rstick_left rstick_right` (`lstick` and `rstick` are the clicks). The paddles are the back buttons of an Xbox Elite, DualSense Edge or Steam Controller; `touchpad` is the touchpad click of a DualSense or DualShock 4.
 - Key names: `a` to `z`, `0` to `9`, `f2` to `f7`, `f9`, `f12`, `num0` to `num9`, `space tab enter backspace lshift rshift lctrl rctrl lalt capslock insert delete home end pageup pagedown up down left right`, `num_add num_sub num_mul num_div num_decimal`, `minus equals lbracket rbracket semicolon apostrophe comma period slash backslash grave`, `mouse_l mouse_r mouse_m mouse_x1 mouse_x2`.
 - A name alone is a key: `bind_a = e, space`. A line with such an entry keeps the controller's default button unless it names a `pad:` one. RecompLauncher and the launcher's *Key Bindings* tab write this form.
-- `key:default` and `pad:default` keep that part's defaults; `none` leaves the button unbound.
+- `key:default` and `pad:default` keep that part's defaults; `pad:none` leaves the controller's part unbound; `none` leaves the button unbound.
 
-A line replaces every default of that button, pad and keyboard, so list the keys you still want or use `key:default` or `pad:default`. Pad names are physical positions, so a line means the same in both layouts. Stick directions take keys only. Names are case-insensitive, and an invalid entry logs one `input: bind ...` line and is skipped. A changed line applies at once.
+A line replaces every default of that button, pad and keyboard, so list the keys you still want or use `key:default` or `pad:default`. Pad names are physical positions, so a line means the same in both layouts. A stick direction takes any controller input: another stick or a trigger moves it as far as it is pressed, a button all the way. A line for a stick direction or `SHAKE` without a `pad:` entry, `none` included, keeps the controller's own input. Names are case-insensitive, and an invalid entry logs one `input: bind ...` line and is skipped. A changed line applies at once.
 
-Remapping the ring's squeeze and pull means remapping ZR and ZL; the jog is L and the left stick, and the squat is the left stick click.
+Remapping the ring's squeeze and pull means remapping ZR and ZL; the jog is L and `LSTICK_UP`, the squat is LCLICK, and the ring's position is the four `RSTICK_` directions. `bind_rstick_up = up, pad:lstick_up` raises the ring with the left stick. The mouse's movement itself cannot be bound to something else.
+
+RecompLauncher binds controller buttons too, except an Xbox controller's A, B, X and Y, which it gives the same names as the keyboard letters, and stick directions: use the Controls tab or the launcher for those.
 
 ## Button prompts
 

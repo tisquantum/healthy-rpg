@@ -1,6 +1,6 @@
 """Assemble the Windows release folder, and the zip players download, from pinned downloads.
 
-    .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/HealthyRPG --zip build/release/HealthyRPG-0.2.0-windows-x64.zip
+    .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/HealthyRPG --zip build/release/HealthyRPG-0.2.1-windows-x64.zip
     .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/HealthyRPG --prove
 
 Needs Python 3.14 (tarfile reads the MSYS2 .zst packages), uv on PATH and network access on the first run. Downloads are

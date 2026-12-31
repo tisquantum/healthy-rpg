@@ -86,8 +86,11 @@ class ManifestTest(unittest.TestCase):
     def test_bindings(self):
         b = next(s for s in DOC['settings'] if 'bindings' in s)['bindings']
         self.assertEqual({a['key'] for a in b['actions']}, {'input/bind_' + n for n, _ in opt.BINDABLE})
+        for full, keys in next(s for s in DOC['settings'] if 'bindings' in s)['defaults'].items():
+            self.assertEqual(keys, opt.DEFAULT_KEYS[full.removeprefix('input/bind_')])
         key_names = (ROOT / 'runtime' / 'input_map.c').read_text(encoding='utf-8')
         for name in b['names'].values():
+            name = name.removeprefix('pad:')
             if len(name) > 1 and not re.fullmatch(r'f\d+', name):
                 self.assertIn(f'"{name}"', key_names)
 

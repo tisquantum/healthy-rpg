@@ -28,10 +28,13 @@
     {PAD_SOUTH, south}, {PAD_EAST, east}, {PAD_WEST, west}, {PAD_NORTH, north}, {PAD_LSTICK, B_STICK_L}, \
     {PAD_RSTICK, B_STICK_R}, {PAD_L, B_L}, {PAD_R, B_R}, {PAD_START, B_PLUS}, {PAD_BACK, B_MINUS}, \
     {PAD_DPAD_LEFT, B_LEFT}, {PAD_DPAD_UP, B_UP}, {PAD_DPAD_RIGHT, B_RIGHT}, {PAD_DPAD_DOWN, B_DOWN}, {PAD_ZL, B_ZL}, \
-    {PAD_ZR, B_ZR}
+    {PAD_ZR, B_ZR}, {PAD_LS_LEFT, B_SL_LEFT}, {PAD_LS_UP, B_SL_UP}, {PAD_LS_RIGHT, B_SL_RIGHT}, \
+    {PAD_LS_DOWN, B_SL_DOWN}, {PAD_RS_LEFT, B_SR_LEFT}, {PAD_RS_UP, B_SR_UP}, {PAD_RS_RIGHT, B_SR_RIGHT}, \
+    {PAD_RS_DOWN, B_SR_DOWN}
 #define NINTENDO_PADS DEFAULT_PADS(B_B, B_A, B_Y, B_X)
 #define XBOX_PADS DEFAULT_PADS(B_A, B_B, B_X, B_Y)
-enum { DEFAULT_KEY_COUNT = 28, DEFAULT_PAD_COUNT = 16 };
+enum { DEFAULT_KEY_COUNT = 28, DEFAULT_PAD_COUNT = 24 };
+_Static_assert(sizeof (PadBinding[]){NINTENDO_PADS} / sizeof (PadBinding) == DEFAULT_PAD_COUNT, "DEFAULT_PAD_COUNT");
 _Static_assert(sizeof (Binding[]){DEFAULT_KEYS} / sizeof (Binding) == DEFAULT_KEY_COUNT, "DEFAULT_KEY_COUNT");
 
 static const InputMap defaults = {{DEFAULT_KEYS}, DEFAULT_KEY_COUNT, {{NINTENDO_PADS}, {XBOX_PADS}},
@@ -45,7 +48,8 @@ static const char *const action_names[ACTION_COUNT] = {
 static const char *const pad_names[PAD_COUNT] = {
     NULL, "south", "east", "west", "north", "lstick", "rstick", "l", "r", "start", "back",
     "dpad_left", "dpad_up", "dpad_right", "dpad_down", "zl", "zr", "lpaddle1", "rpaddle1", "lpaddle2", "rpaddle2",
-    "touchpad"};
+    "touchpad", "lstick_left", "lstick_up", "lstick_right", "lstick_down", "rstick_left", "rstick_up", "rstick_right",
+    "rstick_down"};
 static const char *const key_names[KEY_COUNT] = {   // each group starts at its id; the ids of a group are consecutive
     [KEY_A] = "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u",
     "v", "w", "x", "y", "z",
@@ -124,17 +128,18 @@ int input_map_bind(const char *button, const char *list) {
         if (!strcasecmp(action_names[a], button)) action = a;
     if (action < 0) { rt_log("input: bind: unknown button '%s'", button); return 0; }
     uint8_t keys[INPUT_BINDING_MAX], pads[INPUT_PAD_BINDING_MAX];
-    int nk = 0, np = 0, none = 0, key_def = 0, pad_def = 0, bad = 0, bare = 0;
+    int nk = 0, np = 0, none = 0, key_def = 0, pad_def = 0, pad_none = 0, bad = 0, bare = 0;
     char buf[256];
     snprintf(buf, sizeof buf, "%s", list);
     for (char *save = NULL, *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
         tok = trim(tok);
         if (!strcasecmp(tok, "none")) { none = 1; continue; }
         int ok = 0;
-        if (!strncasecmp(tok, "pad:", 4) && action < B_SL_LEFT) {
+        if (!strncasecmp(tok, "pad:", 4)) {
             const char *name = trim(tok + 4);
             int p = input_pad_id(name);
             if (!strcasecmp(name, "default")) pad_def = ok = 1;
+            else if (!strcasecmp(name, "none")) pad_none = ok = 1;
             else if (p && np < INPUT_PAD_BINDING_MAX) pads[np++] = (uint8_t)p, ok = 1;
         } else if (!strncasecmp(tok, "key:", 4)) {
             const char *name = trim(tok + 4);
@@ -147,12 +152,13 @@ int input_map_bind(const char *button, const char *list) {
         }
         if (!ok) {
             bad++;
-            rt_log("input: bind %s: ignoring '%s' (expected pad:<name>, key:<name> or a key's name; stick directions and SHAKE take keys only)",
+            rt_log("input: bind %s: ignoring '%s' (expected pad:<name>, key:<name> or a key's name)",
                    button, tok);
         }
     }
-    if (bare && !np) pad_def = 1;
-    if (!nk && !np && !none && !key_def && !pad_def) {
+    int stick = action >= B_SL_LEFT && (nk || none || key_def);   // such a line once left the gamepad's stick alone
+    if ((bare || stick) && !np && !pad_none) pad_def = 1;
+    if (!nk && !np && !none && !key_def && !pad_def && !pad_none) {
         if (bad) rt_log("input: bind %s: no valid entry, keeping the defaults", button);
         return 0;
     }
@@ -226,7 +232,7 @@ static int same_set(const uint8_t *a, int na, const uint8_t *b, int nb);
 
 // Every action has its default gamepad buttons in layout.
 static int pads_at_defaults(const InputMap *m, int layout) {
-    for (int a = 0; a < B_SL_LEFT; a++) {
+    for (int a = 0; a < ACTION_COUNT; a++) {
         uint8_t p[INPUT_PAD_BINDING_MAX], dp[INPUT_PAD_BINDING_MAX];
         int np = input_map_pads_of(m, a, layout, p, INPUT_PAD_BINDING_MAX);
         if (!same_set(p, np, dp, input_map_pads_of(&defaults, a, layout, dp, INPUT_PAD_BINDING_MAX))) return 0;
@@ -298,6 +304,7 @@ void input_map_line(const InputMap *m, int action, char *out, size_t n) {
         uint8_t p[INPUT_PAD_BINDING_MAX];
         int np = input_map_pads_of(m, action, PAD_LAYOUT_NINTENDO, p, INPUT_PAD_BINDING_MAX);
         for (int i = 0; i < np; i++) PUT("%spad:%s", len ? ", " : "", pad_names[p[i]]);
+        if (!np && action >= B_SL_LEFT) PUT("%spad:none", len ? ", " : "");
     }
     if (!len) PUT("none");
 #undef PUT
@@ -332,8 +339,28 @@ uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout) {
     const PadBinding *t = input_map.pads[layout];
     uint64_t b = 0;
     for (int i = 0; i < input_map.npads[layout]; i++)
-        if (down[t[i].pad]) b |= 1ull << t[i].action;
+        if (t[i].action < B_SL_LEFT && down[t[i].pad]) b |= 1ull << t[i].action;
     return b;
+}
+
+int input_map_pad_held(const uint8_t down[PAD_COUNT], int layout, int action) {
+    for (int i = 0; i < input_map.npads[layout]; i++)
+        if (input_map.pads[layout][i].action == action && down[input_map.pads[layout][i].pad]) return 1;
+    return 0;
+}
+
+void input_map_pad_stick(const int32_t level[PAD_COUNT], int layout, int stick, int32_t out[2]) {
+    int first = stick ? B_SR_LEFT : B_SL_LEFT;
+    int32_t dir[4] = {0, 0, 0, 0};   // left, up, right, down
+    for (int i = 0; i < input_map.npads[layout]; i++) {
+        PadBinding t = input_map.pads[layout][i];
+        int a = t.action - first;
+        if (a >= 0 && a < 4 && level[t.pad] > dir[a]) dir[a] = level[t.pad];
+    }
+    double x = dir[2] - dir[0], y = dir[1] - dir[3], len = sqrt(x * x + y * y);
+    double k = len > STICK_MAX + 1 ? STICK_MAX / len : 1;   // + 1: a stick on the circle, rounded per axis
+    out[0] = (int32_t)lrint(x * k);
+    out[1] = (int32_t)lrint(y * k);
 }
 
 uint64_t input_map_buttons(const uint8_t down[KEY_COUNT]) {
@@ -369,6 +396,45 @@ void input_mouse_stick(int32_t dx, int32_t dy, double dt_s, float sens, int32_t 
     if (len > STICK_MAX) { x *= STICK_MAX / len; y *= STICK_MAX / len; }
     out[0] = (int32_t)lrint(x);
     out[1] = (int32_t)lrint(y);
+}
+
+#define RING_TURN 60.0          // degrees to the side at full deflection
+#define RING_FULL 0.9           // the share of the stick's travel that raises or lowers the ring all the way
+#define RING_STILL_DEG 8.0      // how far from the anchor the ring may stray and still lie still
+#define RING_FOLLOW_DPS 20.0    // the anchor's speed towards the ring, degrees a second
+#define RING_SETTLE_S 0.1       // how long after a real movement the ring counts as still again
+#define RING_MOUSE_COUNTS 800.0 // mouse counts from the centre to full deflection at sensitivity 1
+
+// The full pitch is reached before the end of the travel: the game's calibration wants the ring within 13 degrees of
+// flat (main+0x109b30 compares its tilt with 77), which a worn stick or a push slightly off straight down would miss.
+void input_ring_target(int32_t rx, int32_t ry, double *pitch, double *turn) {
+    double y = ry / (STICK_MAX * RING_FULL);
+    *pitch = 90.0 + 90.0 * fmax(-1, fmin(1, y));
+    *turn = RING_TURN * fmax(-1, fmin(1, rx / (double)STICK_MAX));
+}
+
+static double ring_follow(double from, double to, double step) {
+    return fabs(to - from) <= step ? to : from + (to > from ? step : -step);
+}
+
+int input_ring_rest(RingRest *r, double pitch, double turn, double now_s) {
+    if (!r->on) *r = (RingRest){pitch, turn, now_s, now_s - RING_SETTLE_S, 1};
+    if (fabs(pitch - r->pitch) > RING_STILL_DEG || fabs(turn - r->turn) > RING_STILL_DEG) {
+        r->pitch = pitch, r->turn = turn, r->moved = now_s;
+    } else {
+        double step = RING_FOLLOW_DPS * fmax(0, fmin(0.1, now_s - r->at));
+        r->pitch = ring_follow(r->pitch, pitch, step);
+        r->turn = ring_follow(r->turn, turn, step);
+    }
+    r->at = now_s;
+    return now_s - r->moved >= RING_SETTLE_S;
+}
+
+void input_ring_mouse(int32_t dx, int32_t dy, float sens, double pos[2]) {
+    double k = STICK_MAX * (double)(sens > 0 ? sens : 0) / RING_MOUSE_COUNTS;
+    pos[0] += dx * k, pos[1] -= dy * k;
+    double len = sqrt(pos[0] * pos[0] + pos[1] * pos[1]);
+    if (len > STICK_MAX) pos[0] *= STICK_MAX / len, pos[1] *= STICK_MAX / len;
 }
 
 void input_pad_stick(int32_t x, int32_t y, float dead, int32_t out[2]) {

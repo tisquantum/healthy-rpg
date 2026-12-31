@@ -2,6 +2,7 @@
 import contextlib
 import io
 import subprocess
+import re
 import sys
 import tempfile
 import time
@@ -77,10 +78,35 @@ class OptionsTest(unittest.TestCase):
         self.assertIsNone(opt.key_name('F1'))
         self.assertIsNone(opt.key_name('F11'))
 
+    def test_bind_parts(self):
+        for name, line, keys, pads in (
+                ('a', None, None, None), ('a', 'e, space', ['e', 'space'], None), ('a', 'key:e, pad:default', ['e'], None),
+                ('a', 'key:e', ['e'], []), ('a', 'none', [], []), ('a', 'pad:east', [], ['east']),
+                ('a', 'key:default, pad:l', None, ['l']), ('rstick_up', 'key:i', ['i'], None),
+                ('rstick_up', 'none', [], None), ('rstick_up', 'i, pad:none', ['i'], []),
+                ('shake', 'g, pad:touchpad', ['g'], ['touchpad'])):
+            with self.subTest(name=name, line=line):
+                self.assertEqual(opt.split_bind(name, line), (keys, pads))
+                self.assertEqual(opt.split_bind(name, opt.join_bind(name, keys, pads)), (keys, pads)
+                                 if keys is not None or pads is None else (opt.DEFAULT_KEYS[name].split(', '), pads))
+
+    def test_a_key_change_keeps_the_controllers_input(self):
+        keys, pads = opt.split_bind('zr', 'key:f, pad:rpaddle1')
+        self.assertEqual(opt.join_bind('zr', ['k'], pads), 'k, pad:rpaddle1')
+        self.assertEqual(opt.join_bind('zr', None, ['r']), 'f, x, pad:r')
+
     def test_describe_bind(self):
-        self.assertEqual(opt.describe_bind(None), 'Default')
-        self.assertEqual(opt.describe_bind('key:e, pad:default'), 'E')
-        self.assertEqual(opt.describe_bind('none'), 'Unbound')
+        self.assertEqual(opt.describe_keys('a', None), 'Default')
+        self.assertEqual(opt.describe_keys('a', 'key:e, space, pad:default'), 'E, space')
+        self.assertEqual(opt.describe_keys('a', 'none'), 'Unbound')
+        self.assertEqual(opt.describe_pads('a', 'pad:zr'), 'Right trigger')
+        self.assertEqual(opt.describe_pads('a', 'none'), 'None')
+
+    def test_inputs_are_the_games(self):
+        source = (Path(__file__).resolve().parent.parent / 'runtime' / 'input_map.c').read_text(encoding='utf-8')
+        names = source[source.index('pad_names[PAD_COUNT]'):source.index('key_names[KEY_COUNT]')]
+        self.assertEqual(set(re.findall(r'"(\w+)"', names)), set(opt.PAD_INPUTS) - {'default', 'none'})
+        self.assertEqual(set(opt.DEFAULT_KEYS), {n for n, _ in opt.BINDABLE})
 
 
 class SectionTest(unittest.TestCase):
@@ -88,12 +114,6 @@ class SectionTest(unittest.TestCase):
         ini = settings.Ini('x.ini', '[input]\n# rumble = 1\n\n[mods]\n# mods_dir = mods\n')
         ini.set('bind_zr', 'space')
         self.assertEqual(ini.lines, ['[input]', '# rumble = 1', 'bind_zr = space', '', '[mods]', '# mods_dir = mods'])
-
-    def test_bare_names_are_keys(self):
-        self.assertEqual(opt.describe_bind('e, space'), 'E, space')
-        self.assertEqual(opt.describe_bind('key:e, pad:default'), 'E')
-        self.assertEqual(opt.describe_bind('none'), 'Unbound')
-        self.assertEqual(opt.describe_bind('pad:east'), 'Custom')
 
 
 LINE = 'joycon left=ready right=ready ring=on flex=0.500 tilt=-12.5 lbuttons=400000 rbuttons=1'

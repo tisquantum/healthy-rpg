@@ -241,6 +241,7 @@ static void npad_states(Cpu *c, uint32_t want) {
                                        : want == STYLE_JOY_DUAL ? ATTR_LEFT_CONNECTED | ATTR_RIGHT_CONNECTED
                                        : want == STYLE_JOY_LEFT ? ATTR_LEFT_CONNECTED
                                        : want == STYLE_JOY_RIGHT ? ATTR_RIGHT_CONNECTED : 0);
+        if (live) input_mouse_ring(want == STYLE_JOY_RIGHT);
         input_poll(&s.buttons, &s.lx, &s.ly, &s.rx, &s.ry);
         if (live && want == STYLE_JOY_RIGHT) right_joycon_stick(&s);
         // The real Joy-Cons where they are connected: the left one is the leg strap's controller (or the left half of
@@ -662,10 +663,11 @@ static void ov_six_stop(Cpu *c) {
 //   of the chest (the game's ring tilt, main+0x104390, reads 0 degrees); pushed up, it is raised overhead (face down,
 //   -90); pulled down, it is lowered, face up (90, which is also lying flat: the setup's "Place the Ring-Con on a flat
 //   surface" waits for it).
-//   Left and right turn it towards that side by up to RING_TURN degrees, which is how the game aims with the ring.
+//   Left and right turn it towards that side (input_map.c input_ring_target), which is how the game aims with the ring.
 //   Centred, its face points along the reference's x axis, which the game takes as ahead (main+0x104390's history).
-//   It follows the stick at up to POSE_RATE degrees a second, so the gyro sees the turn and IsSixAxisSensorAtRest the
-//   stop.
+//   The stick's position is the ring's position: there is no sensor in between and so no drift. POSE_RATE only spreads a
+//   key's jump over a few samples, so the gyro reading matches the turn. IsSixAxisSensorAtRest ignores a thumb's
+//   wobble (input_map.c input_ring_rest).
 // - the leg strap's Joy-Con stands upright on the thigh (its y axis up, which the strap step, main+0xfca50, checks),
 //   and jogs in place while the left stick is pushed forward (JOG_MIN_HZ to JOG_MAX_HZ strides a second with how far)
 //   or L is held (JOG_MAX_HZ): each stride lifts the thigh JOG_LIFT degrees forward (the knee up, its y axis towards
@@ -676,8 +678,8 @@ static void ov_six_stop(Cpu *c) {
 // the controller's axes, G) and gyro the turn rate in revolutions a second. The ring's heading is a degree off the
 // reference: the game drops samples whose direction is exactly the identity, as from a sensor not yet running
 // (main+0xf510d0).
-#define POSE_RATE 270.0   // degrees a second the ring turns towards the stick
-#define RING_TURN 60.0
+#define POSE_RATE 900.0   // degrees a second the ring turns towards the stick, at most
+#define SQUAT_RATE 270.0  // degrees a second the thigh turns
 #define RING_HEADING 271.0   // the face ahead, a degree off: the game drops samples whose direction is the identity
 #define SQUAT_TILT 80.0
 #define JOG_MIN_HZ 1.0   // strides of the strapped leg a second: two steps each
@@ -719,10 +721,10 @@ static void pose_fill(MotionState *m, int axis, double a_deg, double rate_deg, d
     m->attributes = 1, m->delta_ns = POSE_DT_NS;
 }
 
-// One eased angle: towards target at up to POSE_RATE degrees a second of host time.
+// One eased angle: towards target at up to max_rate degrees a second of host time.
 typedef struct { double cur, rate; } Eased;
-static void ease(Eased *e, double target, double dt) {
-    double step = POSE_RATE * dt, d = target - e->cur;
+static void ease(Eased *e, double target, double max_rate, double dt) {
+    double step = max_rate * dt, d = target - e->cur;
     double moved = fabs(d) <= step ? d : (d > 0 ? step : -step);
     e->cur += moved;
     e->rate = moved / dt;
@@ -737,14 +739,14 @@ static void ring_turn(Eased *pitch, Eased *turn) {
     static int64_t last;
     static PlatMutex lk = PLAT_MUTEX_INIT;
     int64_t now = (int64_t)kern_now_ns();
-    double tp = 90.0 + 90.0 * __atomic_load_n(&body_ry, __ATOMIC_RELAXED) / 32767.0;
-    double tr = RING_TURN * __atomic_load_n(&body_rx, __ATOMIC_RELAXED) / 32767.0;
+    double tp, tr;
+    input_ring_target(__atomic_load_n(&body_rx, __ATOMIC_RELAXED), __atomic_load_n(&body_ry, __ATOMIC_RELAXED), &tp, &tr);
     plat_mutex_lock(&lk);
     double dt = last ? (double)(now - last) / 1e9 : 0;
     if (dt > 0.1) dt = 0.1;
     if (dt > 0.001) {   // reads closer together than a millisecond keep the last rates
-        ease(&p, tp, dt);
-        ease(&r, tr, dt);
+        ease(&p, tp, POSE_RATE, dt);
+        ease(&r, tr, POSE_RATE, dt);
         last = now;
     } else if (!last)
         last = now;
@@ -765,10 +767,22 @@ static void pose_ring(MotionState *s, int max) {
     }
 }
 
+// The calibration wants this on 300 frames in a row (ov_six_at_rest), so it cannot ask for a perfectly still stick.
 static int ring_at_rest(void) {
+    static RingRest rest;
+    static PlatMutex lk = PLAT_MUTEX_INIT;
     Eased p, r;
     ring_turn(&p, &r);
-    return fabs(p.rate) < 3.6 && fabs(r.rate) < 3.6;
+    plat_mutex_lock(&lk);
+    int still = input_ring_rest(&rest, p.cur, r.cur, (double)kern_now_ns() / 1e9);
+    plat_mutex_unlock(&lk);
+    return still;
+}
+
+// The gamepad's own gyro moves the emulated ring instead of the right stick (RFA_RING_GYRO=1). Off by default: a gyro
+// drifts and takes the stick out of play, while the stick's position is exact.
+static int ring_gyro(const uint32_t *h, const char *fn) {
+    return six_axis_ours(h, fn) && six_running && input_motion_enabled() && cfg_bool("RFA_RING_GYRO");
 }
 
 // The leg strap's Joy-Con (L) on LEFT_PAD_ID, or 0 for another handle.
@@ -800,7 +814,8 @@ static int leg_fill(MotionState *s, int max, const uint32_t *h) {
     static int64_t squat_last;
     double sdt = squat_last ? (double)(ns - squat_last) / 1e9 : 0;
     if (sdt > 0.001) {
-        ease(&squat, __atomic_load_n(&body_squat, __ATOMIC_RELAXED) ? 90.0 - SQUAT_TILT : 90.0, sdt > 0.1 ? 0.1 : sdt);
+        ease(&squat, __atomic_load_n(&body_squat, __ATOMIC_RELAXED) ? 90.0 - SQUAT_TILT : 90.0, SQUAT_RATE,
+             sdt > 0.1 ? 0.1 : sdt);
         squat_last = ns;
     } else if (!squat_last)
         squat_last = ns;
@@ -823,8 +838,8 @@ static int leg_fill(MotionState *s, int max, const uint32_t *h) {
 }
 
 // All max entries, newest first: the game reads all 16 it asks for and ignores the count (main+0x2a268e0). A short
-// history repeats its oldest sample. No motion (sensor not started, no gamepad, one without a gyro, RFA_MOTION=0):
-// the posture the controls give it (pose_ring).
+// history repeats its oldest sample. Without RFA_RING_GYRO, or without motion (sensor not started, no
+// gamepad, one without a gyro, RFA_MOTION=0): the posture the controls give it (pose_ring).
 static int native_fill(int side, MotionState *s, int max);
 
 // RFA_PAD_LOG=1: every 2 s, each six-axis handle the game read since the last line, how often, from which source, and
@@ -870,14 +885,14 @@ static int six_fill(MotionState *s, int max, const uint32_t *h, const char *fn) 
         six_trace(h, s, "emulated leg");
         return max;
     }
-    int live = six_axis_ours(h, fn) && six_running && input_motion_enabled();
+    int live = ring_gyro(h, fn);
     int n = live ? motion_read(motion_global(), s, max, kern_now_ns()) : 0;
     if (!n) {
         pose_ring(s, max);   // the right stick turns the ring (pose_ring)
     } else
         for (int i = n; i < max; i++) s[i] = s[n - 1];
     static volatile int32_t first_rest, first_live;
-    if (!n && six_running) once(&first_rest, "hid: six-axis read with no motion samples: at rest (%u states)", (uint32_t)max);
+    if (!n && six_running) once(&first_rest, "hid: the ring follows the right stick or the mouse (%u states a read)", (uint32_t)max);
     if (n) once(&first_live, "hid: first six-axis read with live motion (%u samples)", (uint32_t)n);
     six_trace(h, s, n ? "gamepad" : "emulated ring");
     return max;
@@ -916,15 +931,15 @@ static int native_fill(int side, MotionState *s, int max) {
 
 // bool IsSixAxisSensorAtRest(const SixAxisSensorHandle &): the controller lies still. Ring Fit Adventure's Ring-Con
 // calibration ("Place the Ring-Con on a flat surface", main+0x109b30, bit 1 of its state word) waits for the ring's
-// Joy-Con to be at rest before it measures the ring's zero. A sensor without live motion is at rest while the
-// right stick's turn of the ring has stopped (pose_ring); a live one is while its last samples turn slower than about 3.6 degrees a
+// Joy-Con to be at rest before it measures the ring's zero. The emulated ring is at rest while the stick
+// is held about still (ring_at_rest); a live one is while its last samples turn slower than about 3.6 degrees a
 // second and feel close to 1 G.
 static void ov_six_at_rest(Cpu *c) {
     const uint32_t *h = need_handle(arg_p(c, 0), "IsSixAxisSensorAtRest");
     MotionState s[8];
     int js = native_side(h);
     int n = js >= 0 ? joycon_motion(js, s, 8, kern_now_ns())
-          : six_axis_ours(h, "IsSixAxisSensorAtRest") && six_running && input_motion_enabled()
+          : ring_gyro(h, "IsSixAxisSensorAtRest")
                 ? motion_read(motion_global(), s, 8, kern_now_ns()) : 0;
     int rest = n ? 1 : ring_at_rest();
     for (int i = 0; i < n && rest; i++) {

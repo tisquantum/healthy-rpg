@@ -280,6 +280,32 @@ int probe_cfg(void) {
     CHECK((int64_t)st[0] * st[0] + (int64_t)st[1] * st[1] <= 32768ll * 32768, "mouse: clamped to the unit circle");
     input_mouse_stick(30, 0, 1.0 / 60, 0, st);
     CHECK(st[0] == 0 && st[1] == 0, "mouse: sensitivity 0 is off");
+    double pitch, turn, pos[2] = {0, 0};
+    input_ring_target(0, 0, &pitch, &turn);
+    CHECK(pitch == 90 && turn == 0, "ring: a centred stick holds it in front");
+    input_ring_target(0, 32767, &pitch, &turn);
+    CHECK(pitch == 180, "ring: stick up is overhead");
+    input_ring_target(9000, -30500, &pitch, &turn);
+    CHECK(pitch == 0 && turn > 0, "ring: 93% down and a little to the right lies flat");
+    {   // a thumb holding the stick down for 10 s: 4 degrees of sway and 1% of noise at 60 reads a second
+        RingRest rest = {0};
+        int still = 1, moving = 0;
+        for (int i = 0; i < 600; i++) {
+            double a = 0.07 * sin(i * 0.07), n = (i * 7919 % 13 - 6) / 600.0;
+            input_ring_target((int32_t)(32767 * 0.96 * (sin(a) + n)), (int32_t)(-32767 * 0.96 * (cos(a) + n)), &pitch, &turn);
+            still &= input_ring_rest(&rest, pitch, turn, i / 60.0) && pitch < 13;
+        }
+        CHECK(still, "ring: a stick held down by a thumb is at rest and flat on every frame");
+        for (int i = 0; i < 60; i++) moving += !input_ring_rest(&rest, i * 1.5, 0, 10 + i / 60.0);
+        CHECK(moving > 50, "ring: a turn of 90 degrees a second is not rest");
+    }
+    input_ring_mouse(0, 400, 1, pos);
+    CHECK(pos[0] == 0 && fabs(pos[1] + 32767 / 2.0) < 1, "ring mouse: 400 counts down is half way down");
+    input_ring_mouse(0, 0, 1, pos);
+    CHECK(fabs(pos[1] + 32767 / 2.0) < 1, "ring mouse: it stays there when the mouse stops");
+    input_ring_mouse(0, 5000, 1, pos);
+    input_ring_mouse(0, -400, 1, pos);
+    CHECK(fabs(pos[1] + 32767 / 2.0) < 1, "ring mouse: it stops at the edge and comes back at once");
     input_pad_stick(3000, -2000, 0.15f, st);
     CHECK(st[0] == 0 && st[1] == 0, "pad stick: an 11% drift inside a 15% dead zone reads centred");
     input_pad_stick(4000, -3000, 0, st);
@@ -476,7 +502,7 @@ int probe_cfg(void) {
     // Bind lines for stick directions and default parts; the remapping rows' edits (input_map.c)
     memset(dn, 0, sizeof dn);
     dn[KEY_I] = 1;
-    CHECK(input_map_bind("LSTICK_UP", "key:i, pad:south") == 1, "bind: a stick direction takes keys, skips pad entries");
+    CHECK(input_map_bind("LSTICK_UP", "key:i, pad:south") == 1, "bind: a stick direction takes keys and gamepad inputs");
     input_map_stick(dn, 0, st);
     CHECK(st[1] == 32767, "bind: I moves forward after bind_LSTICK_UP = key:i");
     dn[KEY_I] = 0, dn[KEY_W] = 1;
@@ -530,6 +556,44 @@ int probe_cfg(void) {
     input_map_set_key(&mp, B_SL_UP, 0, KEY_NONE);
     input_map_line(&mp, B_SL_UP, line, sizeof line);
     CHECK(!strcmp(line, "none"), "edit: a stick direction without keys is none");
+    {   // stick directions from any gamepad input
+        int32_t lv[PAD_COUNT] = {0}, out[2];
+        input_map_reset();
+        lv[PAD_RS_RIGHT] = 12000, lv[PAD_RS_DOWN] = 20000;
+        input_map_pad_stick(lv, PAD_LAYOUT_XBOX, 1, out);
+        CHECK(out[0] == 12000 && out[1] == -20000, "pad stick map: the defaults pass the right stick unchanged");
+        input_map_pad_stick(lv, PAD_LAYOUT_XBOX, 0, out);
+        CHECK(!out[0] && !out[1], "pad stick map: the right stick leaves the left one alone");
+        CHECK(input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_RS_UP] = 1}, PAD_LAYOUT_XBOX) == 0, "pad stick map: a direction is no button");
+        CHECK(input_map_bind("RSTICK_UP", "key:up") == 1, "bind: a stick line of keys");
+        memset(lv, 0, sizeof lv), lv[PAD_RS_UP] = 9000;
+        input_map_pad_stick(lv, PAD_LAYOUT_XBOX, 1, out);
+        CHECK(out[1] == 9000, "bind: a stick line of keys keeps the gamepad's stick");
+        CHECK(input_map_bind("RSTICK_UP", "none") == 1, "bind: none on a stick direction");
+        input_map_pad_stick(lv, PAD_LAYOUT_XBOX, 1, out);
+        CHECK(out[1] == 9000, "bind: none on a stick direction clears its keys only, as before");
+        CHECK(input_map_bind("RSTICK_UP", "up, pad:lstick_up, pad:zr, pad:rpaddle1") == 1, "bind: a stick direction from other inputs");
+        input_map_pad_stick(lv, PAD_LAYOUT_XBOX, 1, out);
+        CHECK(out[1] == 0, "bind: the right stick no longer raises the ring");
+        lv[PAD_LS_UP] = 8000, lv[PAD_ZR] = 15000;
+        input_map_pad_stick(lv, PAD_LAYOUT_NINTENDO, 1, out);
+        CHECK(out[1] == 15000, "bind: the furthest of several inputs counts, analog");
+        CHECK(input_map_bind("RSTICK_UP", "up, pad:none") == 1, "bind: pad:none");
+        lv[PAD_RS_UP] = 32767;
+        input_map_pad_stick(lv, PAD_LAYOUT_XBOX, 1, out);
+        CHECK(out[1] == 0, "bind: pad:none leaves no gamepad input");
+        input_map_line(&input_map, B_SR_UP, line, sizeof line);
+        CHECK(!strcmp(line, "key:default, pad:none"), "edit: a stick direction without a gamepad input says pad:none");
+        CHECK(input_map_bind("SHAKE", "g, pad:touchpad") == 1 &&
+                  input_map_pad_held((uint8_t[PAD_COUNT]){[PAD_TOUCHPAD] = 1}, PAD_LAYOUT_XBOX, B_SHAKE), "bind: shake on the gamepad");
+        CHECK(input_map_bind("A", "e, pad:rstick_right") == 1 &&
+                  input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_RS_RIGHT] = 1}, PAD_LAYOUT_XBOX) == 1ull << B_A, "bind: a button on a stick direction");
+        input_map_reset();
+        mp = input_map;
+        CHECK(input_map_set_pad(&mp, B_SR_UP, PAD_LAYOUT_XBOX, PAD_LS_UP) == B_SL_UP, "edit: a stick direction swaps");
+        input_map_line(&mp, B_SL_UP, line, sizeof line);
+        CHECK(!strcmp(line, "key:default, pad:rstick_up"), "edit: the other direction takes its input");
+    }
     // defaults live in the CfgMeta table: cfg_value and the typed accessors fall back to it
     cfg_load("cfg-probe-missing.ini");
     plat_setenv("RFA_FPS60", NULL);

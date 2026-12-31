@@ -45,6 +45,7 @@ enum {
     PAD_SOUTH, PAD_EAST, PAD_WEST, PAD_NORTH, PAD_LSTICK, PAD_RSTICK, PAD_L, PAD_R, PAD_START, PAD_BACK,
     PAD_DPAD_LEFT, PAD_DPAD_UP, PAD_DPAD_RIGHT, PAD_DPAD_DOWN, PAD_ZL, PAD_ZR,
     PAD_LPADDLE1, PAD_RPADDLE1, PAD_LPADDLE2, PAD_RPADDLE2, PAD_TOUCHPAD,
+    PAD_LS_LEFT, PAD_LS_UP, PAD_LS_RIGHT, PAD_LS_DOWN, PAD_RS_LEFT, PAD_RS_UP, PAD_RS_RIGHT, PAD_RS_DOWN,   // the sticks' directions
     PAD_COUNT
 };
 
@@ -77,9 +78,11 @@ int input_key_id(const char *name);   // KEY_NONE for a name without a key
 int input_pad_id(const char *name);   // PAD_NONE for a name without a gamepad button
 const char *input_pad_name(int pad);
 // Replaces every binding of the action `button` (an action name) with `list`: comma separated "pad:<name>" and
-// "key:<name>" entries, "key:default" / "pad:default" for that part's defaults, or "none" for no input. A part the list
+// "key:<name>" entries, "key:default" / "pad:default" for that part's defaults, "pad:none" for no gamepad input, or
+// "none" for no input. A part the list
 // names neither way is left unbound. Pad names are physical buttons, so pad entries go into the gamepad table of every
-// layout; pad:default keeps each layout's own button. Stick directions and SHAKE take keys only. Invalid entries are logged and
+// layout; pad:default keeps each layout's own button. A stick direction or SHAKE keeps its gamepad input unless the line
+// has a pad: entry (their lines once took keys only, and "none" cleared only those). Invalid entries are logged and
 // skipped; when none is valid the action keeps its bindings. 1 when applied.
 int input_map_bind(const char *button, const char *list);
 // Applies the RFA_BIND_<action> settings (cfg_get) over the defaults: at start, and again when one of them changes.
@@ -112,6 +115,13 @@ const char *input_prompts_folder(int prompts, const char *pad_layout);
 // down[pad] != 0 for the gamepad inputs held. Returns the Switch button bits (0..15) the layout's pad table presses.
 uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout);
 
+// The stick (0 left, 1 right) from the gamepad: level[pad] is how far each input is pressed, 0..32767 (a button is all or
+// nothing), and each direction takes the furthest of the inputs bound to it. At the defaults this is the gamepad's own
+// stick unchanged. up is +y; a longer vector than full deflection is scaled to the unit circle.
+void input_map_pad_stick(const int32_t level[PAD_COUNT], int layout, int stick, int32_t out[2]);
+// 1 when a gamepad input of action is held.
+int input_map_pad_held(const uint8_t down[PAD_COUNT], int layout, int action);
+
 // down[key] != 0 for the keys held. Returns the Switch button bits (0..15) the table presses.
 uint64_t input_map_buttons(const uint8_t down[KEY_COUNT]);
 // 1 when a key of action is held.
@@ -119,6 +129,16 @@ int input_map_held(const uint8_t down[KEY_COUNT], int action);
 // out = x, y of the stick (0 left, 1 right) from its four direction actions; up is +y; a diagonal is scaled to the
 // unit circle.
 void input_map_stick(const uint8_t down[KEY_COUNT], int stick, int32_t out[2]);
+// The emulated Ring-Con (ov_input.c): the right stick's position is the ring's position. pitch: degrees from face up, 0
+// lying flat, 90 held in front, 180 overhead; turn: degrees to the side, right positive.
+void input_ring_target(int32_t rx, int32_t ry, double *pitch, double *turn);
+// Whether that ring lies still: a thumb on an analog stick is never exactly still, so small movements around a slowly
+// following anchor count as rest. Zero-initialised by the caller; call with the time in seconds, which only grows.
+typedef struct { double pitch, turn, at, moved; int on; } RingRest;
+int input_ring_rest(RingRest *r, double pitch, double turn, double now_s);
+// The mouse as the ring's position: adds raw counts to pos (stick units, up +y), kept on the unit circle. It stays where
+// the mouse left it.
+void input_ring_mouse(int32_t dx, int32_t dy, float sens, double pos[2]);
 // Mouse motion in raw counts over dt_s seconds to right-stick deflection: full deflection at 3000 / sens counts/s.
 // Clamped to the unit circle, up (negative dy) is +y.
 void input_mouse_stick(int32_t dx, int32_t dy, double dt_s, float sens, int32_t out[2]);

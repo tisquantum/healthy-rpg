@@ -22,7 +22,7 @@ from tkinter import filedialog, messagebox, ttk   # noqa: E402
 from tkinter import font as tkfont         # noqa: E402
 
 from . import options as opt               # noqa: E402
-from . import paths, ringview, settings    # noqa: E402
+from . import paths, prepare, ringview, settings    # noqa: E402
 from .setupwin import SetupWindow          # noqa: E402
 
 TITLE = 'Healthy RPG Adventure'
@@ -531,18 +531,23 @@ class Launcher(tk.Tk):
             self.reset_bind(name)
 
 
+def first_game_dir(hint=None):
+    """The game folder to open with, or None when Start has to set the game up first. In a release that is the folder the
+    setup built, and only when this release built it: an updated AppImage finds the last release's game in the same data
+    folder, and starting that one would leave every fix of the update out."""
+    if hint or not paths.is_release():
+        return settings.find_game_dir(hint, paths.root())
+    game = paths.game_dir()
+    return game if prepare.built(game, paths.release()) else None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=TITLE)
     ap.add_argument('--game', help=f'folder with {settings.GAME_EXE} (default: the one the setup built, the launcher\'s '
                                    'own folder, or the newest build/<version>)')
     ap.add_argument('--selftest', action='store_true', help='open the window, build every tab and close')
     args = ap.parse_args(argv)
-    built = paths.game_dir()
-    if args.game or not paths.is_release():
-        game = settings.find_game_dir(args.game, paths.root())
-    else:
-        game = built if (built / settings.GAME_EXE).is_file() else None
-    app = Launcher(game)
+    app = Launcher(first_game_dir(args.game))
     if args.selftest:
         app.update()
         for i in range(len(app.tabs.tabs())):

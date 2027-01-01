@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from launcher import options as opt      # noqa: E402
-from launcher import prepare, ringview, settings, setupwin   # noqa: E402
+from launcher import app, paths, prepare, ringview, settings, setupwin   # noqa: E402
 
 EXAMPLE = '# window_size = 1920x1080\n# fullscreen = 0\n[input]\n# bind_a = key:e\nlang = en-US\n'
 
@@ -215,6 +215,20 @@ class SetupTest(unittest.TestCase):
             prepare.game_exe(game).write_bytes(b'cut')
             (game / prepare.STATE).write_text('{"release": "1.0+abc", "exe_size": 9}')
             self.assertFalse(prepare.built(game, '1.0+abc'))
+
+    def test_updated_release_does_not_start_the_old_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            root, game = Path(d) / 'release', Path(d) / 'game'
+            root.mkdir(), game.mkdir()
+            prepare.game_exe(game).write_bytes(b'exe')
+            (game / 'romfs-index.bin').write_bytes(b'')
+            (game / prepare.STATE).write_text('{"release": "0.2.0", "exe_size": 3}')
+            with unittest.mock.patch.multiple(paths, root=lambda: root, is_release=lambda: True, game_dir=lambda: game):
+                (root / 'VERSION').write_text('0.2.0\n')
+                self.assertEqual(app.first_game_dir(), game)
+                (root / 'VERSION').write_text('0.2.1\n')
+                self.assertIsNone(app.first_game_dir())
+                self.assertEqual(app.first_game_dir(str(game)), game)   # --game names a folder: taken as it is
 
 
 if __name__ == '__main__':

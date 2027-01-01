@@ -1,7 +1,7 @@
 """Assemble the Linux release folder and pack it as the AppImage players download.
 
     .venv/bin/python tools/make_release_linux.py --out build/release/HealthyRPG-linux \\
-        [--appimage build/release/HealthyRPG-0.2.1-linux-x86_64.AppImage]
+        [--appimage build/release/HealthyRPG-0.2.2-linux-x86_64.AppImage]
     .venv/bin/python tools/make_release_linux.py --out build/release/HealthyRPG-linux --prove
 
 The same model as the Windows release (tools/make_release.py, whose download cache, unpacking and checks this reuses): the

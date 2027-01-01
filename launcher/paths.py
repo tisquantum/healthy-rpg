@@ -24,6 +24,12 @@ def is_release():
     return any((root() / 'python' / p).is_file() for p in ('python.exe', 'bin/python3'))
 
 
+def release():
+    """The release's version, as the setup records it in the game folder it builds (installer/layout.py release_layout)."""
+    version = root() / 'VERSION'
+    return version.read_text(encoding='utf-8').strip() if version.is_file() else 'unknown'
+
+
 def managed():
     """RecompLauncher runs the port: it keeps the files, the settings and the updates."""
     return os.environ.get('RECOMPLAUNCHER') == '1'
